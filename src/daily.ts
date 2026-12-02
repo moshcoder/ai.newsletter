@@ -19,6 +19,20 @@ loadEnv()
 const args = new Set(process.argv.slice(2))
 const dry = args.has('--dry-run')
 const draft = args.has('--draft')
+// --day YYYY-MM-DD: a back issue for that date, written from the 24h before 06:00 Pacific
+// that morning (14:00 UTC in PST months). Back issues never email anyone.
+const dayIdx = process.argv.indexOf('--day')
+const backDay = dayIdx > 0 ? process.argv[dayIdx + 1] : null
+if (backDay && !/^\d{4}-\d{2}-\d{2}$/.test(backDay)) throw new Error('--day wants YYYY-MM-DD')
+
+/** 06:00 America/Los_Angeles on a calendar date, as a Date. */
+export function sixAmPacific(ymd: string): Date {
+  for (const offset of [8, 7]) {
+    const d = new Date(`${ymd}T${String(6 + offset).padStart(2, '0')}:00:00Z`)
+    if (msUntilPacific(6, 0, d) === 0) return d
+  }
+  return new Date(`${ymd}T14:00:00Z`)
+}
 
 export function pacificDay(now = new Date()): { ymd: string; long: string } {
   const tz = 'America/Los_Angeles'
@@ -42,9 +56,10 @@ const SITE = 'https://ai.newsletter.pit.world'
 const JOIN = 'https://ai.bl0ggers.com/join?utm_source=newsletter&utm_medium=email&utm_campaign=ai-daily'
 
 async function main() {
-  const day = pacificDay()
+  const at = backDay ? sixAmPacific(backDay) : new Date()
+  const day = pacificDay(at)
   const t0 = Date.now()
-  const items = await gather(24)
+  const items = await gather(24, at.getTime())
   console.log(`[daily] ${day.ymd}: ${items.length} items gathered in ${((Date.now() - t0) / 1000).toFixed(1)}s`)
 
   const issue = await writeIssue(items, day.long)
@@ -66,7 +81,7 @@ Forwarded this? [Get AI News Daily every morning at 6am Pacific](${JOIN}). Read 
   }
 
   // Written early (the timer fires 05:45 so a slow peer node still makes it); send at 06:00 Pacific sharp.
-  if (!args.has('--now')) {
+  if (!args.has('--now') && !backDay) {
     const wait = msUntilPacific(6, 0)
     if (wait > 0 && wait < 30 * 60_000) {
       console.log(`[daily] holding the issue ${Math.round(wait / 1000)}s until 06:00 Pacific`)
@@ -77,25 +92,36 @@ Forwarded this? [Get AI News Daily every morning at 6am Pacific](${JOIN}). Read 
   const base = process.env.BL0GGERS_BASE ?? 'https://ai.bl0ggers.com'
   const key = process.env.BL0GGERS_API_KEY
   if (!key) throw new Error('BL0GGERS_API_KEY is not set')
-  const r = await fetch(`${base}/api/v1/posts`, {
-    method: 'POST',
-    headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({
-      external_id: `ai-daily:${day.ymd}`,
-      slug: `ai-news-${day.ymd}`,
-      channel: 'newsletter',
-      status: draft ? 'draft' : 'published',
-      title: issue.title,
-      excerpt: issue.excerpt || undefined,
-      markdown,
-      tags: ['ai', 'ai-news', 'daily'],
-      broadcast: !draft,
-    }),
-    signal: AbortSignal.timeout(60_000),
+  const broadcast = !draft && !backDay
+  const payload = JSON.stringify({
+    external_id: `ai-daily:${day.ymd}`, // a re-run the same day updates the issue instead of duplicating it
+    slug: `ai-news-${day.ymd}`,
+    channel: 'newsletter',
+    status: draft ? 'draft' : 'published',
+    title: issue.title,
+    excerpt: issue.excerpt || undefined,
+    markdown,
+    tags: ['ai', 'ai-news', 'daily'],
+    broadcast,
   })
-  const body = await r.json().catch(() => ({}))
-  if (!r.ok || !body?.ok) throw new Error(`bl0ggers ${r.status}: ${JSON.stringify(body).slice(0, 300)}`)
-  console.log(`[daily] ${body.data?.created === false ? 'updated' : 'published'} ${body.data?.url ?? body.data?.slug} (${draft ? 'draft' : 'live, broadcast'})`)
+  let r: Response | null = null
+  let body: any = {}
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    r = await fetch(`${base}/api/v1/posts`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: payload,
+      signal: AbortSignal.timeout(60_000),
+    }).catch(() => null)
+    body = r ? await r.json().catch(() => ({})) : {}
+    if (r && r.status < 500) break
+    console.error(`[daily] bl0ggers ${r?.status ?? 'unreachable'} (attempt ${attempt}); retrying in 60s`)
+    await Bun.sleep(60_000)
+  }
+  if (!r?.ok || !body?.ok) throw new Error(`bl0ggers ${r?.status}: ${JSON.stringify(body).slice(0, 300)}`)
+  console.log(
+    `[daily] ${body.data?.created === false ? 'updated' : 'published'} ${body.data?.url ?? body.data?.slug} (${draft ? 'draft' : broadcast ? 'live, broadcast' : 'live, back issue, no email'})`,
+  )
 }
 
 if (import.meta.main) {

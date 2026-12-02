@@ -56,13 +56,28 @@ export function parseRss(xml: string, source: string): Item[] {
   return out
 }
 
-async function rssamp(): Promise<Item[]> {
-  const r = await fetch(`https://rssamp.com/topics/${RSSAMP_TOPICS}.rss?limit=200`, {
+// Each topic's own river (200 newest) reaches further back than the combined one,
+// which the busiest topics fill within a day.
+const RSSAMP_SUBTOPICS = [
+  'llm', 'openai', 'anthropic', 'claude', 'gemini', 'chatgpt', 'ai-agents', 'generative-ai', 'machine-learning',
+  'deepseek', 'mistral', 'hugging-face', 'nvidia', 'ai-safety', 'copilot', 'mcp', 'local-llm', 'agents', 'rag',
+  'ollama', 'artificial-intelligence', 'deep-learning',
+]
+
+async function rssFeed(path: string): Promise<Item[]> {
+  const r = await fetch(`https://rssamp.com/topics/${path}.rss?limit=200`, {
     headers: { 'user-agent': UA },
-    signal: AbortSignal.timeout(30_000),
+    signal: AbortSignal.timeout(60_000),
   })
-  if (!r.ok) throw new Error(`rssamp ${r.status}`)
+  if (!r.ok) throw new Error(`rssamp ${path} ${r.status}`)
   return parseRss(await r.text(), 'rssamplifier')
+}
+
+async function rssamp(): Promise<Item[]> {
+  const all = await Promise.allSettled([RSSAMP_TOPICS, ...RSSAMP_SUBTOPICS].map(rssFeed))
+  const ok = all.filter((r): r is PromiseFulfilledResult<Item[]> => r.status === 'fulfilled')
+  if (!ok.length) throw new Error('every rssamp topic feed failed')
+  return ok.flatMap((r) => r.value)
 }
 
 let rpcId = 0
@@ -127,7 +142,7 @@ export async function gather(hours = 24, now = Date.now()): Promise<Item[]> {
     }
     for (const it of r.value) {
       const t = Date.parse(it.at)
-      if (!Number.isFinite(t) || t < since || t > now + 3600_000) continue
+      if (!Number.isFinite(t) || t < since || t > now) continue
       if (it.section === 'news' && !AI_WORDS.test(`${it.title} ${it.summary}`)) continue
       const key = normUrl(it.url)
       if (seen.has(key)) continue

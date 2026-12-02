@@ -8,7 +8,7 @@
  * number, [12], and we put the real link in. A citation outside the list is
  * dropped, so the issue can only link to things we actually gathered.
  */
-import { generateText } from '@profullstack/ai-providers'
+import { llm } from './llm.ts'
 import type { Item } from './sources.ts'
 
 export type Issue = { title: string; excerpt: string; markdown: string; provider: string; model: string; cited: number }
@@ -105,7 +105,7 @@ export async function writeIssue(items: Item[], day: string): Promise<Issue> {
   const { system, user } = promptFor(list, day)
   let lastErr = ''
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await generateText({ system, user, maxTokens: 2500 })
+    const res = await llm({ system, user, maxTokens: 2500 }, { forcePaid: attempt === 3 && !!process.env.ANTHROPIC_API_KEY })
     const parsed = parseIssue(res.text)
     if (!parsed) {
       lastErr = `attempt ${attempt} (${res.provider}): no TITLE/sections`

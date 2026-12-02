@@ -14,7 +14,7 @@
  *   bun src/blog.ts --day 2026-11-20 a back post for that date (never emailed)
  *   bun src/blog.ts --dry-run
  */
-import { generateText } from '@profullstack/ai-providers'
+import { llm } from './llm.ts'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadEnv } from './env.ts'
@@ -217,7 +217,7 @@ DEK: <one sentence summary under 200 characters>
 
   let lastErr = ''
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await generateText({ system, user, maxTokens: 3500 })
+    const res = await llm({ system, user, maxTokens: 3500 }, { forcePaid: attempt === 3 && !!process.env.ANTHROPIC_API_KEY })
     // small models sometimes echo the template's <placeholder> lines: drop them, and never take one as the title
     const text = res.text
       .replace(/^```[a-z]*\n?|```$/gm, '')

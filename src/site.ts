@@ -54,6 +54,11 @@ export function loadIssues(): StoredIssue[] {
     .sort((a, b) => b.published_at.localeCompare(a.published_at))
 }
 
+/** The post's art on the mirror, if it has any: /img/<slug>.jpg (made by art.ts). */
+function imgPath(slug: string): string | null {
+  return existsSync(join(dataDir(), 'images', `${safe(slug)}.jpg`)) ? `/img/${safe(slug)}.jpg` : null
+}
+
 function safe(s: string): string {
   return s.replace(/[^a-zA-Z0-9_-]/g, '_')
 }
@@ -124,10 +129,15 @@ ol.archive time{color:var(--mute);font-size:14px;padding-top:2px}
 ol.archive a{color:var(--fg);font-weight:650;text-decoration:none}ol.archive a:hover{color:var(--accent)}
 ol.archive p{margin:2px 0 0;color:var(--mute);font-size:15px}
 footer.site{padding:28px 0;color:var(--mute);font-size:14px}
+img.art{display:block;width:100%;height:auto;aspect-ratio:1200/630;object-fit:cover;border-radius:14px;margin:10px 0 14px;background:#1a1530}
+.banner{display:block;width:100%;height:auto;aspect-ratio:1200/630;max-height:280px;object-fit:cover;border-radius:16px;margin:20px 0 6px;background:#1a1530}
+ol.archive li:has(.thumb){grid-template-columns:160px 1fr}
+.thumb img{display:block;width:160px;height:84px;object-fit:cover;border-radius:8px;background:#1a1530}
 @media (max-width:560px){ol.archive li{grid-template-columns:1fr;gap:2px}}
 `
 
-function page(o: { title: string; description: string; canonical: string; path: string; body: string; footers: string; jsonLd?: object }): string {
+function page(o: { title: string; description: string; canonical: string; path: string; body: string; footers: string; jsonLd?: object; image?: string | null }): string {
+  const image = `${SITE}${o.image ?? (imgPath('_banner') ?? '/img/_banner.jpg')}`
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -142,7 +152,11 @@ function page(o: { title: string; description: string; canonical: string; path: 
 <meta property="og:title" content="${esc(o.title)}">
 <meta property="og:description" content="${esc(o.description)}">
 <meta property="og:url" content="${SITE}${o.path}">
-<meta name="twitter:card" content="summary">
+<meta property="og:image" content="${esc(image)}">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="${esc(image)}">
 ${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).replace(/</g, '\\u003c')}</script>` : ''}
 <style>${CSS}</style>
 </head>
@@ -167,13 +181,26 @@ const pathOf = (i: StoredIssue) => `/${isBlog(i) ? 'blog' : 'issues'}/${safe(i.s
 
 function articleHtml(i: StoredIssue, h: 'h1' | 'h2' = 'h1'): string {
   const title = h === 'h1' ? `<h1>${esc(i.title)}</h1>` : `<h1><a href="${pathOf(i)}" style="color:inherit;text-decoration:none">${esc(i.title)}</a></h1>`
-  return `<article><p class="meta"><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time>${isBlog(i) ? ' · Long read' : ''}</p>${title}${i.html}</article>`
+  const img = imgPath(i.slug)
+  const art = img ? `<img class="art" src="${img}" alt="" width="1200" height="630" loading="${h === 'h1' ? 'eager' : 'lazy'}">` : ''
+  return `<article>${art}<p class="meta"><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time>${isBlog(i) ? ' · Long read' : ''}</p>${title}${i.html}</article>`
 }
 
 function listHtml(items: StoredIssue[]): string {
   return `<ol class="archive">${items
-    .map((i) => `<li><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time><div><a href="${pathOf(i)}">${esc(i.title)}</a>${i.excerpt ? `<p>${esc(i.excerpt)}</p>` : ''}</div></li>`)
+    .map((i) => {
+      const img = imgPath(i.slug)
+      return `<li>${img ? `<a href="${pathOf(i)}" class="thumb"><img src="${img}" alt="" width="240" height="126" loading="lazy"></a>` : `<time datetime="${esc(i.published_at)}">${day(i.published_at)}</time>`}<div>${img ? `<time datetime="${esc(i.published_at)}">${day(i.published_at)}</time><br>` : ''}<a href="${pathOf(i)}">${esc(i.title)}</a>${i.excerpt ? `<p>${esc(i.excerpt)}</p>` : ''}</div></li>`
+    })
     .join('')}</ol>`
+}
+
+/** Copy the art (not the procedural markers) into the built site's /img. */
+function copyArt(tmp: string) {
+  const src = join(dataDir(), 'images')
+  mkdirSync(join(tmp, 'img'), { recursive: true })
+  if (!existsSync(src)) return
+  for (const f of readdirSync(src)) if (f.endsWith('.jpg') && !f.includes('.tmp.')) writeFileSync(join(tmp, 'img', f), readFileSync(join(src, f)))
 }
 
 export function rss(issues: StoredIssue[], title = NAME, self = '/feed.xml'): string {
@@ -209,7 +236,9 @@ export async function build(out = join(dataDir(), 'site')): Promise<number> {
     ? `<h2 style="margin-top:36px">The long read</h2>${listHtml(posts.slice(0, 5))}<p><a href="/blog/">Every long read →</a></p>`
     : ''
   const archive = issues.length ? `<h2 id="archive" style="margin-top:36px">Every issue</h2>${listHtml(issues)}` : ''
-  const home = `<section class="hero"><h1>${NAME}</h1><p>${esc(TAGLINE)} New models, features spotted before the launch post, tools and research, with a link to every source. Plus a daily long read on the AI-agent incidents and stories that matter.</p><a class="btn" href="${JOIN}">Subscribe free</a> <a href="/blog/" style="margin-left:12px">Read the blog</a></section>
+  copyArt(tmp)
+  const banner = imgPath('_banner')
+  const home = `${banner ? `<img class="banner" src="${banner}" alt="" width="1200" height="630">` : ''}<section class="hero"><h1>${NAME}</h1><p>${esc(TAGLINE)} New models, features spotted before the launch post, tools and research, with a link to every source. Plus a daily long read on the AI-agent incidents and stories that matter.</p><a class="btn" href="${JOIN}">Subscribe free</a> <a href="/blog/" style="margin-left:12px">Read the blog</a></section>
 ${latest ? articleHtml(latest, 'h2') : '<p>The first issue lands at 6am Pacific.</p>'}
 ${cta()}
 ${blogBand}
@@ -235,6 +264,7 @@ ${archive}`
         description: i.excerpt || TAGLINE,
         canonical: i.url,
         path: pathOf(i),
+        image: imgPath(i.slug),
         body: `${articleHtml(i)}${cta()}<p><a href="/blog/">← Every long read</a></p>`,
         footers,
         jsonLd: {
@@ -269,6 +299,7 @@ ${archive}`
         description: i.excerpt || TAGLINE,
         canonical: i.url,
         path: `/issues/${i.slug}/`,
+        image: imgPath(i.slug),
         body: `${articleHtml(i)}${cta()}<p><a href="/">← All issues</a></p>`,
         footers,
         jsonLd: {

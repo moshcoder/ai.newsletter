@@ -12,4 +12,4 @@ Environment=HOME=/home/anthony
 Environment=AI_NEWSLETTER_DATA=/mnt/vdb/ai-newsletter
 Environment=AI_NEWSLETTER_ENV=/mnt/vdb/ai-newsletter/env
 ExecStart=/home/anthony/.local/share/mise/shims/bun src/daily.ts
-TimeoutStartSec=45min
+TimeoutStartSec=90min

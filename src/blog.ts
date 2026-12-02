@@ -18,7 +18,7 @@ import { generateText } from '@profullstack/ai-providers'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { loadEnv } from './env.ts'
-import { decode, normUrl, type Item } from './sources.ts'
+import { AI_WORDS, decode, normUrl, type Item } from './sources.ts'
 import { dataDir, loadIssues } from './site.ts'
 import { linkCitations } from './write.ts'
 import { pacificDay, sixAmPacific } from './daily.ts'
@@ -72,11 +72,14 @@ async function incident(at: Date): Promise<Source | null> {
   const rows = JSON.parse(await mcp('https://nichedb.dev/mcp', 'recent_items', { collection: 'ai-incidents', limit: 100 })) as any[]
   const done = covered()
   const from = at.getTime() - 7 * 86400_000
+  // the collection also carries general wire stories; keep the ones about AI, and put the
+  // agent incidents (Rogue AI Tracker, each tied to a primary source) first
   const pick = rows
     .filter((r) => r?.url && r?.title && !done.has(normUrl(r.url)))
-    .map((r) => ({ r, t: Date.parse(r.published_at ?? '') }))
+    .filter((r) => /rogueaitracker\.com/.test(r.url) || AI_WORDS.test(`${r.title} ${r.summary ?? ''}`))
+    .map((r) => ({ r, t: Date.parse(r.published_at ?? ''), agent: /rogueaitracker\.com/.test(r.url) ? 1 : 0 }))
     .filter(({ t }) => Number.isFinite(t) && t >= from && t <= at.getTime())
-    .sort((a, b) => b.t - a.t)[0]
+    .sort((a, b) => b.agent - a.agent || b.t - a.t)[0]
   if (!pick) return null
   return { title: String(pick.r.title), url: String(pick.r.url), text: String(pick.r.summary ?? ''), at: pick.r.published_at }
 }
@@ -122,6 +125,19 @@ async function related(subject: string, at: Date, skip: string, n = 3): Promise<
   } catch {
     return []
   }
+}
+
+/** A small model cites every sentence; keep each source's link once per paragraph (the last one). */
+export function oncePerParagraph(markdown: string): string {
+  return markdown
+    .split(/\n{2,}/)
+    .map((para) => {
+      const links = [...para.matchAll(/ ?\[\[[^\]]*\]\]\((https?:[^)\s]+)\)/g)]
+      const last = new Map<string, number>()
+      for (const m of links) last.set(m[1], m.index!)
+      return para.replace(/ ?\[\[[^\]]*\]\]\((https?:[^)\s]+)\)/g, (whole, url, idx) => (last.get(url) === idx ? whole : ''))
+    })
+    .join('\n\n')
 }
 
 function slugify(s: string): string {
@@ -201,8 +217,14 @@ DEK: <one sentence summary under 200 characters>
   let lastErr = ''
   for (let attempt = 1; attempt <= 3; attempt++) {
     const res = await generateText({ system, user, maxTokens: 3500 })
-    const text = res.text.replace(/^```[a-z]*\n?|```$/gm, '').trim()
-    const title = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '')
+    // small models sometimes echo the template's <placeholder> lines: drop them, and never take one as the title
+    const text = res.text
+      .replace(/^```[a-z]*\n?|```$/gm, '')
+      .split('\n')
+      .filter((l) => !/^\s*(TITLE:|DEK:)?\s*<[^>]{6,}>\s*$/i.test(l))
+      .join('\n')
+      .trim()
+    const title = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*#]+|["*]+$/g, '').trim()
     const dek = text.match(/^\s*DEK:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '') ?? ''
     const start = text.search(/^(?!\s*(TITLE|DEK):)\S/m)
     const rest = text
@@ -210,7 +232,9 @@ DEK: <one sentence summary under 200 characters>
       .filter((l) => !/^\s*(TITLE|DEK):/i.test(l))
       .join('\n')
       .trim()
-    const { markdown, cited } = linkCitations(rest, sources as unknown as Item[])
+    const linked = linkCitations(rest, sources as unknown as Item[])
+    const markdown = oncePerParagraph(linked.markdown)
+    const cited = linked.cited
     const words = markdown.replace(/\[\[[^\]]*\]\]\([^)]*\)/g, '').split(/\s+/).filter(Boolean).length
     if (!title || start < 0 || words < 450 || cited < 1) {
       lastErr = `attempt ${attempt} (${res.provider}): title=${!!title} words=${words} cited=${cited}`

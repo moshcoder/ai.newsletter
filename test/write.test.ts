@@ -16,8 +16,8 @@ test('citations become real links; unknown numbers are dropped', () => {
 })
 
 test('parseIssue reads TITLE, EXCERPT and the body from the first heading', () => {
-  const p = parseIssue('TITLE: Big day\nEXCERPT: Things.\n\n## Top story\nX [1]')
-  expect(p).toEqual({ title: 'Big day', excerpt: 'Things.', body: '## Top story\nX [1]' })
+  const p = parseIssue('TITLE: A big day for open models\nEXCERPT: Things.\n\n## Top story\nX [1]')
+  expect(p).toEqual({ title: 'A big day for open models', excerpt: 'Things.', body: '## Top story\nX [1]' })
   expect(parseIssue('no structure here')).toBeNull()
 })
 

@@ -128,6 +128,10 @@ async function related(subject: string, at: Date, skip: string, n = 3): Promise<
   }
 }
 
+export function isJunkTitle(t: string): boolean {
+  return t.length < 15 || /^(TITLE|DEK|EXCERPT)\b/i.test(t) || /^<.*>$/.test(t)
+}
+
 /** A small model cites every sentence; keep each source's link once per paragraph (the last one). */
 export function oncePerParagraph(markdown: string): string {
   return markdown
@@ -225,7 +229,9 @@ DEK: <one sentence summary under 200 characters>
       .filter((l) => !/^\s*(TITLE:|DEK:)?\s*<[^>]{6,}>\s*$/i.test(l))
       .join('\n')
       .trim()
-    const title = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*#]+|["*]+$/g, '').trim()
+    const parsedTitle = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*#]+|["*]+$/g, '').trim()
+    // a 4B model once returned "TITLE: DEK:"; a junk title falls back to the source's own headline
+    const title = parsedTitle && !isJunkTitle(parsedTitle) ? parsedTitle : main.title
     const dek = text.match(/^\s*DEK:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '') ?? ''
     const start = text.search(/^(?!\s*(TITLE|DEK):)\S/m)
     const rest = text

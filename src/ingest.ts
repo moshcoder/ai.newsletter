@@ -20,10 +20,11 @@ export type BlPost = {
 }
 
 export function toIssue(post: BlPost): StoredIssue | null {
-  if (post.channel && post.channel !== 'newsletter') return null
+  if (post.channel && post.channel !== 'newsletter' && post.channel !== 'blog') return null
   if (post.status && post.status !== 'published') return null
   if (!post.id || !post.slug || !post.title || !post.html) return null
   return {
+    channel: post.channel === 'blog' ? 'blog' : 'newsletter',
     id: post.id,
     slug: post.slug,
     title: post.title,

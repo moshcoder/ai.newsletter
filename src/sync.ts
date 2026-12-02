@@ -24,7 +24,10 @@ async function api<T>(path: string): Promise<T> {
 
 /** Returns true when anything changed. */
 export async function sync(): Promise<boolean> {
-  const list = await api<BlPost[]>('/api/v1/posts?channel=newsletter&status=published&limit=500')
+  const list = [
+    ...(await api<BlPost[]>('/api/v1/posts?channel=newsletter&status=published&limit=500')),
+    ...(await api<BlPost[]>('/api/v1/posts?channel=blog&status=published&limit=500')),
+  ]
   const have = new Map(loadIssues().map((i) => [i.id, i]))
   let changed = false
   for (const p of list) {

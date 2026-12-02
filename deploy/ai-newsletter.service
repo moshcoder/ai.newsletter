@@ -1,0 +1,26 @@
+# ai.newsletter webhook receiver + c0mpute hosting publisher (vienna).
+# dev2 edge: https://ai-newsletter.pwa.pit.world -> 100.115.66.111:3296 (tailnet).
+[Unit]
+Description=ai.newsletter receiver (bl0ggers webhook -> c0mpute hosting)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+User=anthony
+Group=anthony
+WorkingDirectory=/mnt/vdb/src/ai.newsletter
+Environment=HOME=/home/anthony
+Environment=AI_NEWSLETTER_DATA=/mnt/vdb/ai-newsletter
+Environment=AI_NEWSLETTER_ENV=/mnt/vdb/ai-newsletter/env
+Environment=HOST=100.115.66.111
+Environment=PORT=3296
+Environment=C0MPUTE_BIN=/usr/local/bin/c0mpute
+ExecStart=/home/anthony/.local/share/mise/shims/bun src/server.ts
+Restart=always
+RestartSec=10
+# hosting publish children are part of this unit; let them finish on stop
+KillMode=mixed
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target

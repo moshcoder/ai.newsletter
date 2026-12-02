@@ -1,0 +1,10 @@
+[Unit]
+Description=AI News Daily at 6am Pacific (PST/PDT handled by the timezone)
+
+[Timer]
+OnCalendar=*-*-* 05:45:00 America/Los_Angeles
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

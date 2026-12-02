@@ -1,0 +1,10 @@
+[Unit]
+Description=AI News Daily long read at 9am Pacific (after the morning issue)
+
+[Timer]
+OnCalendar=*-*-* 09:00:00 America/Los_Angeles
+Persistent=true
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

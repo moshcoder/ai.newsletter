@@ -15,6 +15,7 @@ export const TAGLINE = 'What shipped in AI today. Every morning, 6am Pacific.'
 export const JOIN = 'https://ai.bl0ggers.com/join?utm_source=ai.newsletter.pit.world&utm_medium=site&utm_campaign=ai-daily'
 
 export type StoredIssue = {
+  channel?: 'newsletter' | 'blog' // missing = newsletter (stored before the blog existed)
   id: string
   slug: string
   title: string
@@ -82,6 +83,7 @@ async function ringFooter(): Promise<string> {
       site: `${SITE}/`,
       links: [
         { label: 'Archive', href: '/#archive' },
+        { label: 'Blog', href: '/blog/' },
         { label: 'RSS', href: '/feed.xml' },
         { label: 'Subscribe', href: JOIN },
         { label: 'ai.bl0ggers.com', href: 'https://ai.bl0ggers.com/' },
@@ -145,7 +147,7 @@ ${o.jsonLd ? `<script type="application/ld+json">${JSON.stringify(o.jsonLd).repl
 <style>${CSS}</style>
 </head>
 <body>
-<header class="top"><div class="wrap"><a class="brand" href="/">AI News <span>Daily</span></a><a class="btn" href="${JOIN}">Subscribe free</a></div></header>
+<header class="top"><div class="wrap"><a class="brand" href="/">AI News <span>Daily</span></a><span><a href="/blog/" style="margin-right:14px;font-weight:600">Blog</a><a class="btn" href="${JOIN}">Subscribe free</a></span></div></header>
 <main class="wrap">
 ${o.body}
 </main>
@@ -160,22 +162,31 @@ function cta(): string {
   return `<div class="cta"><div><strong>Get it every morning.</strong><br>One email at 6am Pacific with what shipped in AI. Free.</div><a class="btn" href="${JOIN}">Subscribe</a></div>`
 }
 
+const isBlog = (i: StoredIssue) => i.channel === 'blog'
+const pathOf = (i: StoredIssue) => `/${isBlog(i) ? 'blog' : 'issues'}/${safe(i.slug)}/`
+
 function articleHtml(i: StoredIssue, h: 'h1' | 'h2' = 'h1'): string {
-  const title = h === 'h1' ? `<h1>${esc(i.title)}</h1>` : `<h1><a href="/issues/${esc(i.slug)}/" style="color:inherit;text-decoration:none">${esc(i.title)}</a></h1>`
-  return `<article><p class="meta"><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time></p>${title}${i.html}</article>`
+  const title = h === 'h1' ? `<h1>${esc(i.title)}</h1>` : `<h1><a href="${pathOf(i)}" style="color:inherit;text-decoration:none">${esc(i.title)}</a></h1>`
+  return `<article><p class="meta"><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time>${isBlog(i) ? ' · Long read' : ''}</p>${title}${i.html}</article>`
 }
 
-export function rss(issues: StoredIssue[]): string {
+function listHtml(items: StoredIssue[]): string {
+  return `<ol class="archive">${items
+    .map((i) => `<li><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time><div><a href="${pathOf(i)}">${esc(i.title)}</a>${i.excerpt ? `<p>${esc(i.excerpt)}</p>` : ''}</div></li>`)
+    .join('')}</ol>`
+}
+
+export function rss(issues: StoredIssue[], title = NAME, self = '/feed.xml'): string {
   const items = issues
     .slice(0, 50)
     .map(
-      (i) => `<item><title>${esc(i.title)}</title><link>${SITE}/issues/${esc(i.slug)}/</link><guid isPermaLink="false">${esc(i.id)}</guid><pubDate>${new Date(i.published_at).toUTCString()}</pubDate><description>${esc(i.excerpt)}</description><content:encoded><![CDATA[${i.html.replace(/]]>/g, ']]&gt;')}]]></content:encoded></item>`,
+      (i) => `<item><title>${esc(i.title)}</title><link>${SITE}${pathOf(i)}</link><guid isPermaLink="false">${esc(i.id)}</guid><pubDate>${new Date(i.published_at).toUTCString()}</pubDate><description>${esc(i.excerpt)}</description><content:encoded><![CDATA[${i.html.replace(/]]>/g, ']]&gt;')}]]></content:encoded></item>`,
     )
     .join('\n')
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/">
-<channel><title>${NAME}</title><link>${SITE}/</link><description>${esc(TAGLINE)}</description><language>en</language>
-<atom:link href="${SITE}/feed.xml" rel="self" type="application/rss+xml"/>
+<channel><title>${esc(title)}</title><link>${SITE}/</link><description>${esc(TAGLINE)}</description><language>en</language>
+<atom:link href="${SITE}${self}" rel="self" type="application/rss+xml"/>
 ${items}
 </channel></rss>
 `
@@ -183,23 +194,60 @@ ${items}
 
 /** Build the whole site into `out` (replaced atomically). Returns the number of issues. */
 export async function build(out = join(dataDir(), 'site')): Promise<number> {
-  const issues = loadIssues()
+  const all = loadIssues()
+  const issues = all.filter((i) => !isBlog(i))
+  const posts = all.filter(isBlog)
   const [ring, pit] = await Promise.all([ringFooter(), pitFooter()])
   const footers = `${ring}\n${pit}` // order: site footer, webring row, pit footer last
   const tmp = `${out}.build`
   rmSync(tmp, { recursive: true, force: true })
   mkdirSync(join(tmp, 'issues'), { recursive: true })
+  mkdirSync(join(tmp, 'blog'), { recursive: true })
 
   const latest = issues[0]
-  const archive = issues.length
-    ? `<h2 id="archive" style="margin-top:36px">Every issue</h2><ol class="archive">${issues
-        .map((i) => `<li><time datetime="${esc(i.published_at)}">${day(i.published_at)}</time><div><a href="/issues/${esc(i.slug)}/">${esc(i.title)}</a>${i.excerpt ? `<p>${esc(i.excerpt)}</p>` : ''}</div></li>`)
-        .join('')}</ol>`
+  const blogBand = posts.length
+    ? `<h2 style="margin-top:36px">The long read</h2>${listHtml(posts.slice(0, 5))}<p><a href="/blog/">Every long read →</a></p>`
     : ''
-  const home = `<section class="hero"><h1>${NAME}</h1><p>${esc(TAGLINE)} New models, features spotted before the launch post, tools and research, with a link to every source.</p><a class="btn" href="${JOIN}">Subscribe free</a></section>
+  const archive = issues.length ? `<h2 id="archive" style="margin-top:36px">Every issue</h2>${listHtml(issues)}` : ''
+  const home = `<section class="hero"><h1>${NAME}</h1><p>${esc(TAGLINE)} New models, features spotted before the launch post, tools and research, with a link to every source. Plus a daily long read on the AI-agent incidents and stories that matter.</p><a class="btn" href="${JOIN}">Subscribe free</a> <a href="/blog/" style="margin-left:12px">Read the blog</a></section>
 ${latest ? articleHtml(latest, 'h2') : '<p>The first issue lands at 6am Pacific.</p>'}
 ${cta()}
+${blogBand}
 ${archive}`
+  writeFileSync(
+    join(tmp, 'blog', 'index.html'),
+    page({
+      title: `The long read · ${NAME}`,
+      description: 'Daily long reads on AI-agent incidents and the AI stories that matter, with every source linked.',
+      canonical: 'https://ai.bl0ggers.com/blog',
+      path: '/blog/',
+      body: `<section class="hero"><h1>The long read</h1><p>One subject a day, 800 to 1,200 words: AI-agent incidents and the stories behind the headlines. <a href="/blog/feed.xml">RSS</a></p></section>${posts.length ? listHtml(posts) : '<p>The first long read lands later today.</p>'}${cta()}`,
+      footers,
+    }),
+  )
+  writeFileSync(join(tmp, 'blog', 'feed.xml'), rss(posts, `${NAME}: the long read`, '/blog/feed.xml'))
+  for (const i of posts) {
+    mkdirSync(join(tmp, 'blog', safe(i.slug)), { recursive: true })
+    writeFileSync(
+      join(tmp, 'blog', safe(i.slug), 'index.html'),
+      page({
+        title: `${i.title} · ${NAME}`,
+        description: i.excerpt || TAGLINE,
+        canonical: i.url,
+        path: pathOf(i),
+        body: `${articleHtml(i)}${cta()}<p><a href="/blog/">← Every long read</a></p>`,
+        footers,
+        jsonLd: {
+          '@context': 'https://schema.org',
+          '@type': 'NewsArticle',
+          headline: i.title,
+          datePublished: i.published_at,
+          url: i.url,
+          publisher: { '@type': 'Organization', name: NAME, url: `${SITE}/` },
+        },
+      }),
+    )
+  }
   writeFileSync(
     join(tmp, 'index.html'),
     page({
@@ -238,8 +286,8 @@ ${archive}`
   writeFileSync(join(tmp, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${SITE}/sitemap.xml\n`)
   writeFileSync(
     join(tmp, 'sitemap.xml'),
-    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${SITE}/</loc></url>${issues
-      .map((i) => `<url><loc>${SITE}/issues/${esc(i.slug)}/</loc><lastmod>${i.published_at.slice(0, 10)}</lastmod></url>`)
+    `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${SITE}/</loc></url><url><loc>${SITE}/blog/</loc></url>${all
+      .map((i) => `<url><loc>${SITE}${pathOf(i)}</loc><lastmod>${i.published_at.slice(0, 10)}</lastmod></url>`)
       .join('')}</urlset>\n`,
   )
   // keep the folder's .c0mpute/site.json so republishing updates the same site
@@ -247,5 +295,5 @@ ${archive}`
   if (existsSync(keep)) renameSync(keep, join(tmp, '.c0mpute'))
   rmSync(out, { recursive: true, force: true })
   renameSync(tmp, out)
-  return issues.length
+  return all.length
 }

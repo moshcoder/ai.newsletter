@@ -1,0 +1,15 @@
+[Unit]
+Description=AI News Daily: the daily long read on ai.bl0ggers.com/blog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=anthony
+Group=anthony
+WorkingDirectory=/mnt/vdb/src/ai.newsletter
+Environment=HOME=/home/anthony
+Environment=AI_NEWSLETTER_DATA=/mnt/vdb/ai-newsletter
+Environment=AI_NEWSLETTER_ENV=/mnt/vdb/ai-newsletter/env
+ExecStart=/home/anthony/.local/share/mise/shims/bun src/blog.ts
+TimeoutStartSec=60min

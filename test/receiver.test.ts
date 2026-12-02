@@ -56,6 +56,20 @@ test('a signed post.published lands on the mirror and in the build', async () =>
   expect(readFileSync(join(dir, 'site', 'feed.xml'), 'utf8')).toContain('<title>Kyber Galaxy day</title>')
 })
 
+test('a blog post lands under /blog/ and stays out of the issue archive', async () => {
+  await post('post.published', data({ id: 'b1', slug: 'artex-root', title: 'ARTEX got root', channel: 'blog', url: 'https://ai.bl0ggers.com/blog/artex-root' }))
+  await build(join(dir, 'site'))
+  expect(existsSync(join(dir, 'site', 'blog', 'artex-root', 'index.html'))).toBe(true)
+  expect(readFileSync(join(dir, 'site', 'blog', 'index.html'), 'utf8')).toContain('ARTEX got root')
+  expect(readFileSync(join(dir, 'site', 'feed.xml'), 'utf8')).not.toContain('ARTEX got root')
+  await post('post.deleted', data({ id: 'b1', channel: 'blog' }))
+})
+
+test('podcast posts are ignored', async () => {
+  await post('post.published', data({ id: 'pod', channel: 'podcast' }))
+  expect(loadIssues().some((i) => i.id === 'pod')).toBe(false)
+})
+
 test('an issue moved to a draft, or deleted, comes down', async () => {
   await post('post.updated', data({ status: 'draft' }))
   expect(loadIssues().length).toBe(0)

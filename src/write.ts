@@ -95,7 +95,7 @@ export function parseIssue(raw: string): { title: string; excerpt: string; body:
   const title = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '')
   const excerpt = text.match(/^\s*EXCERPT:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '')
   const start = text.search(/^##\s/m)
-  if (!title || start < 0) return null
+  if (!title || start < 0 || title.length < 15 || /^(TITLE|DEK|EXCERPT)\b/i.test(title) || /^<.*>$/.test(title)) return null
   return { title: title.slice(0, 120), excerpt: (excerpt ?? '').slice(0, 300), body: text.slice(start).trim() }
 }
 

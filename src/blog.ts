@@ -217,8 +217,14 @@ DEK: <one sentence summary under 200 characters>
   let lastErr = ''
   for (let attempt = 1; attempt <= 3; attempt++) {
     const res = await generateText({ system, user, maxTokens: 3500 })
-    const text = res.text.replace(/^```[a-z]*\n?|```$/gm, '').trim()
-    const title = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '')
+    // small models sometimes echo the template's <placeholder> lines: drop them, and never take one as the title
+    const text = res.text
+      .replace(/^```[a-z]*\n?|```$/gm, '')
+      .split('\n')
+      .filter((l) => !/^\s*(TITLE:|DEK:)?\s*<[^>]{6,}>\s*$/i.test(l))
+      .join('\n')
+      .trim()
+    const title = text.match(/^\s*TITLE:\s*(.+)$/im)?.[1]?.trim().replace(/^["*#]+|["*]+$/g, '').trim()
     const dek = text.match(/^\s*DEK:\s*(.+)$/im)?.[1]?.trim().replace(/^["*]+|["*]+$/g, '') ?? ''
     const start = text.search(/^(?!\s*(TITLE|DEK):)\S/m)
     const rest = text

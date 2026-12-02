@@ -1,0 +1,19 @@
+{
+  "name": "ai.newsletter",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "AI News Daily: written every morning at 6am Pacific, published on ai.bl0ggers.com, mirrored by webhook to ai.newsletter.pit.world on c0mpute hosting.",
+  "license": "MIT",
+  "scripts": {
+    "daily": "bun src/daily.ts",
+    "serve": "bun src/server.ts",
+    "sync": "bun src/sync.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@profullstack/ai-providers": "^0.3.3",
+    "@profullstack/footer": "^0.7.3",
+    "@profullstack/webhooks": "^0.2.1"
+  }
+}

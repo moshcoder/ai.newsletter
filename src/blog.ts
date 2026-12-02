@@ -21,6 +21,7 @@ import { loadEnv } from './env.ts'
 import { AI_WORDS, decode, normUrl, type Item } from './sources.ts'
 import { dataDir, loadIssues } from './site.ts'
 import { linkCitations } from './write.ts'
+import { ensureArt, imageUrl } from './art.ts'
 import { pacificDay, sixAmPacific } from './daily.ts'
 
 loadEnv()
@@ -258,20 +259,27 @@ Get the short version every morning: [AI News Daily](https://ai.bl0ggers.com/joi
       console.log(`\nTITLE: ${title}\nDEK: ${dek}\n\n${post}`)
       return
     }
-    await publish({ title, dek, post, ymd: day.ymd, kind })
+    const slug = slugify(title) || `ai-long-read-${day.ymd}`
+    const art = await ensureArt(slug, title, kind, backDay ? 0 : Date.now() + 45 * 60_000).catch((e) => {
+      console.error(`[blog] art failed: ${e?.message ?? e}`)
+      return null
+    })
+    if (art) console.log(`[blog] art: ${art}`)
+    await publish({ title, dek, post, ymd: day.ymd, kind, slug, image: art ? imageUrl(slug) : undefined })
     markCovered(main.url)
     return
   }
   throw new Error(`could not write a usable post: ${lastErr}`)
 }
 
-async function publish(p: { title: string; dek: string; post: string; ymd: string; kind: string }) {
+async function publish(p: { title: string; dek: string; post: string; ymd: string; kind: string; slug: string; image?: string }) {
   const base = process.env.BL0GGERS_BASE ?? 'https://ai.bl0ggers.com'
   const key = process.env.BL0GGERS_API_KEY
   if (!key) throw new Error('BL0GGERS_API_KEY is not set')
   const payload = JSON.stringify({
     external_id: `ai-blog:${p.ymd}`,
-    slug: slugify(p.title) || `ai-long-read-${p.ymd}`,
+    slug: p.slug,
+    image_url: p.image,
     channel: 'blog',
     status: 'published',
     title: p.title,

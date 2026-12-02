@@ -65,6 +65,18 @@ test('a blog post lands under /blog/ and stays out of the issue archive', async 
   await post('post.deleted', data({ id: 'b1', channel: 'blog' }))
 })
 
+test('art shows up as og:image, article image and list thumbnail', async () => {
+  const { ensureArt } = await import('../src/art.ts')
+  expect(await ensureArt('ai-news-2026-12-02', 'Kyber Galaxy day', 'issue', 0)).toBe('procedural')
+  await build(join(dir, 'site'))
+  expect(existsSync(join(dir, 'site', 'img', 'ai-news-2026-12-02.jpg'))).toBe(true)
+  expect(existsSync(join(dir, 'site', 'img', 'ai-news-2026-12-02.jpg.procedural'))).toBe(false)
+  const page = readFileSync(join(dir, 'site', 'issues', 'ai-news-2026-12-02', 'index.html'), 'utf8')
+  expect(page).toContain('og:image" content="https://ai.newsletter.pit.world/img/ai-news-2026-12-02.jpg"')
+  expect(page).toContain('<img class="art" src="/img/ai-news-2026-12-02.jpg"')
+  expect(readFileSync(join(dir, 'site', 'index.html'), 'utf8')).toContain('class="thumb"')
+})
+
 test('podcast posts are ignored', async () => {
   await post('post.published', data({ id: 'pod', channel: 'podcast' }))
   expect(loadIssues().some((i) => i.id === 'pod')).toBe(false)

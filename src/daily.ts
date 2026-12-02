@@ -13,6 +13,7 @@
 import { loadEnv } from './env.ts'
 import { gather } from './sources.ts'
 import { writeIssue } from './write.ts'
+import { ensureArt, imageUrl } from './art.ts'
 
 loadEnv()
 
@@ -80,10 +81,21 @@ Forwarded this? [Get AI News Daily every morning at 6am Pacific](${JOIN}). Read 
     return
   }
 
-  // Written early (the timer fires 05:45 so a slow peer node still makes it); send at 06:00 Pacific sharp.
+  // Art: c0mpute render until 05:58 Pacific (10 min on a manual run); procedural if the queue is too slow.
+  // Back issues get procedural art now; src/art-backfill.ts upgrades them later.
+  const slug = `ai-news-${day.ymd}`
+  const toSend = msUntilPacific(5, 58)
+  const artDeadline = backDay ? 0 : Date.now() + (toSend > 0 && !args.has('--now') ? toSend : 10 * 60_000)
+  const art = await ensureArt(slug, issue.title, 'issue', artDeadline).catch((e) => {
+    console.error(`[daily] art failed: ${e?.message ?? e}`)
+    return null
+  })
+  if (art) console.log(`[daily] art: ${art}`)
+
+  // Written early (the timer fires 05:00 so a slow peer node and the art still make it); send at 06:00 Pacific sharp.
   if (!args.has('--now') && !backDay) {
     const wait = msUntilPacific(6, 0)
-    if (wait > 0 && wait < 30 * 60_000) {
+    if (wait > 0 && wait < 75 * 60_000) {
       console.log(`[daily] holding the issue ${Math.round(wait / 1000)}s until 06:00 Pacific`)
       await Bun.sleep(wait)
     }
@@ -95,7 +107,8 @@ Forwarded this? [Get AI News Daily every morning at 6am Pacific](${JOIN}). Read 
   const broadcast = !draft && !backDay
   const payload = JSON.stringify({
     external_id: `ai-daily:${day.ymd}`, // a re-run the same day updates the issue instead of duplicating it
-    slug: `ai-news-${day.ymd}`,
+    slug,
+    image_url: art ? imageUrl(slug) : undefined,
     channel: 'newsletter',
     status: draft ? 'draft' : 'published',
     title: issue.title,

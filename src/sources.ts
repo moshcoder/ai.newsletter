@@ -118,7 +118,7 @@ function fromNiche(rows: any[], source: string, section: Item['section']): Item[
     }))
 }
 
-const AI_WORDS =
+export const AI_WORDS =
   /\b(ai|a\.i\.|llms?|gpt|openai|anthropic|claude|gemini|deepmind|mistral|llama|qwen|deepseek|kimi|grok|copilot|chatbots?|agents?|agentic|nvidia|hugging ?face|inference|transformers?|diffusion|neural|machine learning)\b/i
 
 export async function gather(hours = 24, now = Date.now()): Promise<Item[]> {

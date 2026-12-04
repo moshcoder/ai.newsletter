@@ -1,0 +1,9 @@
+[Unit]
+Description=AI News Daily -> Profullstack users, 06:15 Pacific
+
+[Timer]
+OnCalendar=*-*-* 06:15:00 America/Los_Angeles
+Persistent=true
+
+[Install]
+WantedBy=timers.target

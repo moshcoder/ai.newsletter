@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@profullstack/ai-providers": "^0.3.3",
+    "@profullstack/cross-promo": "^0.2.1",
     "@profullstack/footer": "^0.7.3",
     "@profullstack/webhooks": "^0.2.1"
   }

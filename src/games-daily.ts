@@ -1,9 +1,8 @@
 /** Generate the one Pacific-date daily trivia round and publish it to pit.world. */
-import { getAi, type TextRequest } from '@profullstack/ai-providers'
+import { generateObjectOn, getAi, type ObjectRequest } from '@profullstack/ai-providers'
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { llm } from './llm.ts'
 
 export type DailyRound = {
   date: string
@@ -12,55 +11,102 @@ export type DailyRound = {
   model: string
   questions: Array<{ id: string; prompt: string; options: string[]; answer: number; explanation?: string }>
 }
-type TextResult = { text: string; provider: string; model: string }
-type Generate = (req: TextRequest, opts?: { forcePaid?: boolean }) => Promise<TextResult>
+type RoundContent = Omit<DailyRound, 'provider' | 'model'>
+type GeneratedRound = { object: RoundContent; provider: string; model: string }
+type Generate = (req: ObjectRequest<RoundContent>) => Promise<GeneratedRound>
 
-const prompt = (day: string): TextRequest => ({
+const roundJsonSchema: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    date: { type: 'string' },
+    topic: { type: 'string', minLength: 1, maxLength: 100 },
+    questions: {
+      type: 'array', minItems: 10, maxItems: 10,
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          prompt: { type: 'string', minLength: 1, maxLength: 400 },
+          options: { type: 'array', minItems: 4, maxItems: 4, items: { type: 'string', minLength: 1, maxLength: 180 } },
+          answer: { type: 'integer', minimum: 0, maximum: 3 },
+          explanation: { type: 'string', minLength: 1, maxLength: 500 },
+        },
+        required: ['id', 'prompt', 'options', 'answer', 'explanation'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['date', 'topic', 'questions'],
+  additionalProperties: false,
+}
+
+function normalizeRound(value: unknown, day: string): RoundContent {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('round must be a JSON object')
+  const input = value as Record<string, unknown>
+  if (Object.keys(input).some((key) => !['date', 'topic', 'questions'].includes(key))) throw new Error('round contains extra fields')
+  if (input.date !== day) throw new Error('round date does not match the requested date')
+  if (typeof input.topic !== 'string' || !input.topic.trim() || input.topic.length > 100) throw new Error('round topic is invalid')
+  if (!Array.isArray(input.questions) || input.questions.length !== 10) throw new Error('round must contain exactly ten questions')
+  const questions: DailyRound['questions'] = input.questions.map((raw, index) => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error(`question ${index + 1} is not an object`)
+    const question = raw as Record<string, unknown>
+    if (Object.keys(question).some((key) => !['id', 'prompt', 'options', 'answer', 'explanation'].includes(key))) throw new Error(`question ${index + 1} contains extra fields`)
+    if (question.id !== `q${index + 1}` || typeof question.prompt !== 'string' || !question.prompt.trim() || question.prompt.length > 400) throw new Error(`question ${index + 1} has an invalid id or prompt`)
+    if (!Array.isArray(question.options) || question.options.length !== 4 || question.options.some((option) => typeof option !== 'string' || !option.trim() || option.length > 180)) throw new Error(`question ${index + 1} must have four short options`)
+    if (new Set(question.options.map((option) => String(option).trim().toLocaleLowerCase())).size !== 4) throw new Error(`question ${index + 1} has duplicate options`)
+    if (!Number.isInteger(question.answer) || Number(question.answer) < 0 || Number(question.answer) > 3) throw new Error(`question ${index + 1} has an invalid answer index`)
+    if (typeof question.explanation !== 'string' || !question.explanation.trim() || question.explanation.length > 500) throw new Error(`question ${index + 1} has an invalid explanation`)
+    return {
+      id: `q${index + 1}`,
+      prompt: question.prompt.trim(),
+      options: question.options.map((option) => String(option).trim()),
+      answer: Number(question.answer),
+      explanation: question.explanation.trim(),
+    }
+  })
+  return { date: day, topic: input.topic.trim(), questions }
+}
+
+const prompt = (day: string): ObjectRequest<RoundContent> => ({
   feature: 'daily-games-trivia',
   timeoutMs: 45_000,
-  maxTokens: 2200,
-  temperature: 0.7,
-  json: true,
-  system: 'Write original, accurate trivia for a short daily browser game about the open web, internet history, browsers, computing culture, and curious science. Use stable facts. Avoid current events, trick wording, disputed claims, copyrighted game worlds, and references to existing quiz brands. Output only a JSON object with date, topic, and questions. Include exactly 10 questions; each has id q1 through q10, a short prompt, exactly four distinct answer options, answer as a zero-based integer, and a brief factual explanation. Do not include Markdown or extra keys.',
+  name: 'DailyGamesRound',
+  schema: (value) => normalizeRound(value, day),
+  jsonSchema: roundJsonSchema,
+  models: { anthropic: 'claude-opus-5' },
+  maxTokens: 3000,
+  temperature: 0.35,
+  system: 'Write original, accurate trivia for a short daily browser game about the open web, internet history, browsers, computing culture, and curious science. Use stable facts. Avoid current events, trick wording, disputed claims, copyrighted game worlds, and references to existing quiz brands. Return exactly ten questions with ids q1 through q10. Every question needs one clear correct answer, four distinct short options, a zero-based answer index, and a brief factual explanation. Do not add citations, Markdown, code fences, or extra fields.',
   user: `Create today's original round for ${day}. Return JSON in this shape: {"date":"${day}","topic":"short theme","questions":[{"id":"q1","prompt":"...","options":["...","...","...","..."],"answer":0,"explanation":"..."}]}. Use exactly ten questions.`,
 })
 
-function parseRound(text: string, day: string, provider: string, model: string): DailyRound | null {
-  const cleaned = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim()
-  let value: any
-  try { value = JSON.parse(cleaned) } catch { return null }
-  if (value?.date !== day || typeof value.topic !== 'string' || !value.topic.trim() || value.topic.length > 100 || !Array.isArray(value.questions) || value.questions.length !== 10) return null
-  const ids = new Set<string>()
-  const questions = []
-  for (let i = 0; i < value.questions.length; i++) {
-    const q = value.questions[i]
-    if (!q || q.id !== `q${i + 1}` || ids.has(q.id) || typeof q.prompt !== 'string' || !q.prompt.trim() || q.prompt.length > 400 || !Array.isArray(q.options) || q.options.length !== 4 || q.options.some((x: unknown) => typeof x !== 'string' || !x.trim() || x.length > 180) || new Set(q.options).size !== 4 || !Number.isInteger(q.answer) || q.answer < 0 || q.answer > 3) return null
-    ids.add(q.id)
-    questions.push({ id: q.id, prompt: q.prompt.trim(), options: q.options.map((x: string) => x.trim()), answer: q.answer, ...(typeof q.explanation === 'string' ? { explanation: q.explanation.trim().slice(0, 500) } : {}) })
-  }
-  return { date: day, topic: value.topic.trim(), provider, model, questions }
+function attemptKinds(error: unknown): string {
+  const attempts = (error as { attempts?: Array<{ provider?: string; error?: { kind?: string } }> })?.attempts ?? []
+  const summary = attempts.map((attempt) => `${attempt.provider ?? 'provider'}:${attempt.error?.kind ?? 'error'}`).join(',')
+  return summary || 'no usable provider output'
 }
 
-/** c0mpute first with a 45 second request timeout; use a configured paid provider only if its result fails validation. */
-export async function draftDailyRound(day: string, generate: Generate = llm): Promise<DailyRound> {
-  const request = prompt(day)
-  let firstError = 'c0mpute did not return a valid ten-question round'
+/** c0mpute first with strict JSON validation; then paid fallback providers, preferring Claude Opus 5. */
+async function generateRoundWithProviders(request: ObjectRequest<RoundContent>): Promise<GeneratedRound> {
+  const ai = getAi()
   try {
-    const first = await generate(request)
-    const round = parseRound(first.text, day, first.provider, first.model)
-    if (round) return round
-    firstError = `${first.provider} returned an invalid round`
-  } catch (error) {
-    firstError = error instanceof Error ? error.message : 'c0mpute round generation failed'
+    const primary = await ai.run((provider) => generateObjectOn(provider, { ...request, repairs: 0 }), { only: ['c0mpute'], feature: 'daily-games-trivia-c0mpute' })
+    return { ...primary.value, provider: primary.provider }
+  } catch (primaryError) {
+    try {
+      const fallback = await ai.run((provider) => generateObjectOn(provider, { ...request, repairs: 1 }), { only: ['anthropic', 'openai'], feature: 'daily-games-trivia-paid-fallback' })
+      return { ...fallback.value, provider: fallback.provider }
+    } catch (fallbackError) {
+      throw new Error(`c0mpute failed (${attemptKinds(primaryError)}); configured paid fallback failed (${attemptKinds(fallbackError)})`)
+    }
   }
+}
 
-  // The normal router already tries its configured fallback when c0mpute errors.
-  // If the returned content is malformed, one explicit paid-provider retry gives
-  // the round a clean second chance while still requiring a configured key.
-  const { provider, value } = await getAi().run((p) => p.generate(request), { only: ['openai', 'anthropic'], feature: 'daily-games-trivia-validation-retry' })
-  const round = parseRound(value.text, day, provider, value.model)
-  if (!round) throw new Error(`${firstError}; paid fallback returned an invalid round`)
-  return round
+/** c0mpute first with a 45 second request timeout; validate answers before the round can be published. */
+export async function draftDailyRound(day: string, generate: Generate = generateRoundWithProviders): Promise<DailyRound> {
+  const generated = await generate(prompt(day))
+  const content = normalizeRound(generated.object, day)
+  return { ...content, provider: generated.provider, model: generated.model }
 }
 
 /** One small, explicit paid-fallback smoke check; returns metadata only. */
@@ -71,7 +117,9 @@ export async function verifyPaidFallback(): Promise<{ provider: string; model: s
     user: 'Reply with exactly OK.',
     maxTokens: 8,
     timeoutMs: 30_000,
-  }), { only: ['openai', 'anthropic'], feature: 'daily-games-fallback-smoke-check' })
+    models: { anthropic: 'claude-opus-5' },
+  }), { only: ['anthropic'], feature: 'daily-games-fallback-smoke-check' })
+  if (!value.text.trim()) throw new Error('Anthropic fallback returned no text')
   return { provider, model: value.model }
 }
 

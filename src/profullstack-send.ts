@@ -19,10 +19,11 @@
  * Idempotent: the myna issue id is ai-daily-<date>; once it exists and has
  * gone out, a re-run does nothing (myna's ledger also never mails anyone twice).
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promoBlock } from '@profullstack/cross-promo'
+import { gameEmailBody } from './games-daily.ts'
 
 export const PUBLICATION_ID = process.env.AI_PUBLICATION_ID ?? '3eb5ea7e-317d-4cd1-81b0-c60a97397cff'
 export const SITE = 'ai.bl0ggers.com'
@@ -40,6 +41,36 @@ export type Issue = {
   published_at: string
 }
 
+export type GameRoundEmail = { date: string; topic: string; questions: Array<{ prompt: string; options: string[] }> }
+
+/** Normalize the two confirmed lists once, so nobody receives both daily sends. */
+export function partitionRecipients(aiInput: Iterable<string>, gameInput: Iterable<string>) {
+  const ai = new Set([...aiInput].map((email) => email.trim().toLowerCase()).filter(Boolean))
+  const games = new Set([...gameInput].map((email) => email.trim().toLowerCase()).filter(Boolean))
+  const aiOnly = [...ai].filter((email) => !games.has(email)).sort()
+  const gameOnly = [...games].filter((email) => !ai.has(email)).sort()
+  const both = [...ai].filter((email) => games.has(email)).sort()
+  return { aiOnly, gameOnly, both }
+}
+
+/** Myna --json has returned object-wrapped arrays and bare arrays across releases. */
+export function subscriberEmails(raw: string): string[] {
+  let parsed: unknown
+  try { parsed = JSON.parse(raw) } catch { return [] }
+  const root = parsed as any
+  const rows = Array.isArray(root) ? root : root?.subscribers ?? root?.contacts ?? root?.emails ?? root?.data ?? []
+  if (!Array.isArray(rows)) return []
+  const out = new Set<string>()
+  for (const row of rows) {
+    const email = typeof row === 'string' ? row : row?.email ?? row?.address
+    const status = String(row?.status ?? '').toLowerCase()
+    if (typeof email !== 'string' || row?.active === false || ['unsubscribed', 'opted-out', 'inactive', 'suppressed'].includes(status)) continue
+    const clean = email.trim().toLowerCase()
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean)) out.add(clean)
+  }
+  return [...out]
+}
+
 export function pacificDate(now = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles' }).format(now)
 }
@@ -47,6 +78,46 @@ export function pacificDate(now = new Date()): string {
 function sh(cmd: string[], input?: string): { code: number; out: string; err: string } {
   const p = Bun.spawnSync(cmd, { stdin: input === undefined ? 'ignore' : new TextEncoder().encode(input) })
   return { code: p.exitCode ?? 1, out: p.stdout.toString(), err: p.stderr.toString() }
+}
+
+/** Pull one secret into a private runtime file, return its value, then erase the file. */
+function vaultValue(project: string, name: string): string | null {
+  const base = process.env.XDG_RUNTIME_DIR ?? join(homedir(), '.local', 'share', 'ai-newsletter')
+  mkdirSync(base, { recursive: true, mode: 0o700 })
+  const dir = mkdtempSync(join(base, 'ai-vault-'))
+  const file = join(dir, 'env')
+  try {
+    chmodSync(dir, 0o700)
+    const result = sh(['logicsrc', 'teams', 'pull', 'profullstack', project, 'prod', '--env', file])
+    if (result.code !== 0) return null
+    const line = readFileSync(file, 'utf8').split('\n').find((item) => item.startsWith(`${name}=`))
+    return line?.slice(name.length + 1).replace(/^['"]|['"]$/g, '') || null
+  } catch { return null }
+  finally {
+    try { writeFileSync(file, '0'.repeat(256), { mode: 0o600 }) } catch {}
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+export async function fetchGameRound(date: string, fetchImpl: typeof fetch = fetch): Promise<GameRoundEmail | null> {
+  if (date !== pacificDate()) return null
+  const response = await fetchImpl(`https://pit.world/api/games/round?date=${encodeURIComponent(date)}`, { signal: AbortSignal.timeout(15_000) })
+  if (response.status === 404) return null
+  if (!response.ok) throw new Error(`pit.world daily round returned ${response.status}`)
+  const value = await response.json() as GameRoundEmail
+  if (value.date !== date || !value.topic || !Array.isArray(value.questions) || value.questions.length !== 10 || value.questions.some((q) => typeof q.prompt !== 'string' || !Array.isArray(q.options) || q.options.length !== 4))
+    throw new Error('pit.world returned an invalid daily round')
+  return value
+}
+
+async function fetchConfirmedGames(token: string): Promise<string[]> {
+  const response = await fetch(`https://pit.world/api/admin/subscribers.json?site=games.pit.world`, {
+    headers: { authorization: `Bearer ${token}`, accept: 'application/json' },
+    signal: AbortSignal.timeout(15_000),
+  })
+  if (!response.ok) throw new Error(`pit.world subscriber list returned ${response.status}`)
+  const value = await response.json() as { subscribers?: Array<{ email?: string }> }
+  return (value.subscribers ?? []).flatMap((row) => typeof row.email === 'string' ? [row.email] : [])
 }
 
 /** The published issue for a Pacific date, read from the bl0ggers database (external_id ai-daily:<date>). */
@@ -79,19 +150,7 @@ export function buildBody(issue: Issue, promoMarkdown: string): string {
 /** RESEND_API_KEY for the bounce sweep, read from the logicsrc vault at run time (never stored). */
 function resendKey(): string | null {
   if (process.env.RESEND_SWEEP_KEY) return process.env.RESEND_SWEEP_KEY
-  const dir = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), 'ai-myna-'))
-  const file = join(dir, 'env')
-  try {
-    const r = sh(['logicsrc', 'teams', 'pull', 'profullstack', 'ai-profullstack-com', 'prod', '--env', file])
-    if (r.code !== 0) return null
-    const m = readFileSync(file, 'utf8').match(/^RESEND_API_KEY=["']?([^"'\n]+)/m)
-    return m?.[1] ?? null
-  } catch {
-    return null
-  } finally {
-    try { writeFileSync(file, '0'.repeat(256)) } catch {}
-    rmSync(dir, { recursive: true, force: true })
-  }
+  return vaultValue('ai-profullstack-com', 'RESEND_API_KEY')
 }
 
 /** Addresses Resend marked bounced or complained in the last `hours`. */
@@ -123,6 +182,50 @@ function issueStatus(id: string): string | null {
   return r.out.split('\n')[0]?.trim().split(/\s+/)[1] ?? 'unknown'
 }
 
+function buildCombinedBody(issue: Issue, round: GameRoundEmail, promoMarkdown: string): string {
+  return [buildBody(issue, ''), '---', gameEmailBody(round, ''), promoMarkdown.trim()].filter(Boolean).join('\n\n') + '\n'
+}
+
+function importCohort(list: string, emails: string[]): void {
+  if (!emails.length) return
+  const base = process.env.XDG_RUNTIME_DIR ?? join(homedir(), '.local', 'share', 'ai-newsletter')
+  mkdirSync(base, { recursive: true, mode: 0o700 })
+  const dir = mkdtempSync(join(base, 'ai-cohort-'))
+  const file = join(dir, 'subscribers.csv')
+  try {
+    chmodSync(dir, 0o700)
+    writeFileSync(file, `email\n${emails.join('\n')}\n`, { mode: 0o600 })
+    const imported = sh(['myna', 'newsletter', 'import', file, '--list', list])
+    if (imported.code !== 0) throw new Error('myna could not import a daily email cohort')
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+}
+
+function sendCohort(options: { id: string; list: string; subject: string; body: string; test?: string }): boolean {
+  const status = issueStatus(options.id)
+  if (status && status !== 'draft' && !options.test) return false
+  const verb = status ? ['edit', options.id] : ['create', '--id', options.id]
+  const made = sh([
+    'myna', 'newsletter', ...verb, '--subject', options.subject, '--list', options.list, '--via', VIA,
+    '--reply-to', REPLY_TO, '--cta-set', 'none', '--service', 'Profullstack',
+  ], options.body)
+  if (made.code !== 0) throw new Error(`myna newsletter ${verb[0]} failed`)
+  const args = options.test
+    ? ['myna', 'newsletter', 'send', options.id, '--to', options.test, '--via', VIA]
+    : ['myna', 'newsletter', 'send', options.id, '--yes', '--max-per-day', '200', '--via', VIA]
+  const sent = sh(args)
+  if (sent.code !== 0) throw new Error(`myna newsletter send failed for ${options.id}`)
+  return true
+}
+
+async function confirmedGameEmails(): Promise<string[]> {
+  const token = process.env.PIT_ADMIN_TOKEN ?? vaultValue('pit-world', 'PIT_ADMIN_TOKEN')
+  if (!token) {
+    console.error('[pfs-send] Pit admin credential unavailable; daily games cohort skipped')
+    return []
+  }
+  return fetchConfirmedGames(token)
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
@@ -139,33 +242,23 @@ async function main() {
   }
   if (!issue) throw new Error(`no published issue for ${ymd}`)
 
+  let round: GameRoundEmail | null = null
+  try { round = await fetchGameRound(ymd) }
+  catch (error) { console.error(`[pfs-send] daily round unavailable: ${error instanceof Error ? error.message : 'request failed'}`) }
   const promo = await promoBlock({ site: SITE, audience: 'developers' }).catch(() => null)
-  const body = buildBody(issue, promo?.markdown ?? '')
-  const id = `ai-daily-${ymd}${test ? '-test' : ''}`
-  const subject = issue.title
+  const promoText = promo?.markdown ?? ''
+  const body = round ? buildCombinedBody(issue, round, promoText) : buildBody(issue, promoText)
+  const id = `ai-daily-${ymd}`
+  const subject = round ? `${issue.title.slice(0, 70)} + a quick game` : issue.title
   if (dry) {
-    console.log(`[pfs-send] ${id} -> ${LIST}\nSubject: ${subject}\n\n${body}`)
+    console.log(`[pfs-send] ${id} -> daily cohorts\nSubject: ${subject}\n\n${body}`)
     return
   }
-
-  const status = issueStatus(id)
-  if (status && status !== 'draft' && !test) {
-    console.log(`[pfs-send] ${id} is already ${status}; nothing to do`)
-    return
-  }
-
-  const verb = status ? ['edit', id] : ['create', '--id', id]
-  const made = sh(
-    ['myna', 'newsletter', ...verb, '--subject', subject, '--list', LIST, '--via', VIA, '--reply-to', REPLY_TO,
-      '--cta-set', 'none', '--service', 'Profullstack'],
-    body,
-  )
-  if (made.code !== 0) throw new Error(`myna newsletter ${verb[0]}: ${made.err.trim() || made.out.trim()}`)
 
   if (test) {
-    const r = sh(['myna', 'newsletter', 'send', id, '--to', test, '--via', VIA])
-    console.log(r.out.trim() || r.err.trim())
-    if (r.code !== 0) throw new Error('test send failed')
+    const testId = `${id}-test`
+    sendCohort({ id: testId, list: LIST, subject, body, test })
+    console.log(`[pfs-send] one test copy sent${round ? ' with the daily round' : ''}`)
     return
   }
 
@@ -182,10 +275,33 @@ async function main() {
   const synced = sh(['myna', 'newsletter', 'sync-optouts'])
   console.log(`[pfs-send] ${synced.out.trim().split('\n')[0] ?? ''}`)
 
-  const r = sh(['myna', 'newsletter', 'send', id, '--yes', '--background', '--via', VIA])
-  console.log(r.out.trim() || r.err.trim())
-  if (r.code !== 0) throw new Error('list send failed to start')
-  console.log(`[pfs-send] ${id} sending to ${LIST}`)
+  const aiResult = sh(['myna', 'newsletter', 'subscribers', '--list', LIST, '--json'])
+  if (aiResult.code !== 0) throw new Error('myna could not read the active daily AI list')
+  const aiEmails = subscriberEmails(aiResult.out)
+  const gameEmails = round ? await confirmedGameEmails().catch((error) => {
+    console.error(`[pfs-send] confirmed games list unavailable: ${error instanceof Error ? error.message : 'request failed'}`)
+    return []
+  }) : []
+  const cohorts = partitionRecipients(aiEmails, gameEmails)
+  const legacyStatus = issueStatus(id)
+  const names = {
+    aiOnly: `ai-daily-ai-${ymd}`,
+    gameOnly: `ai-daily-games-${ymd}`,
+    both: `ai-daily-both-${ymd}`,
+  }
+  importCohort(names.aiOnly, cohorts.aiOnly)
+  importCohort(names.gameOnly, cohorts.gameOnly)
+  importCohort(names.both, cohorts.both)
+  // During rollout, the old ai-daily-<date> campaign may already have mailed
+  // today's AI list. Respect that ledger: send only to opt-in game addresses
+  // outside that list, and never send the old cohort a second message today.
+  const alreadyMailedToday = Boolean(legacyStatus && legacyStatus !== 'draft')
+  const sent = [
+    !alreadyMailedToday && cohorts.aiOnly.length ? sendCohort({ id: `${id}-ai`, list: names.aiOnly, subject: issue.title, body: buildBody(issue, promoText) }) : false,
+    round && cohorts.gameOnly.length ? sendCohort({ id: `${id}-games`, list: names.gameOnly, subject: `Today's quick round: ${round.topic}`, body: gameEmailBody(round, promoText) }) : false,
+    !alreadyMailedToday && round && cohorts.both.length ? sendCohort({ id: `${id}-both`, list: names.both, subject, body }) : false,
+  ].filter(Boolean).length
+  console.log(`[pfs-send] ${id}: ${sent} cohort message(s); ${cohorts.aiOnly.length} AI-only, ${cohorts.gameOnly.length} games-only, ${cohorts.both.length} combined recipients${alreadyMailedToday ? '; existing AI issue suppressed repeat sends for today' : ''}. One Myna message per person; daily cap stays 200.`)
 }
 
 if (import.meta.main) {

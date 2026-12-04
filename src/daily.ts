@@ -14,6 +14,7 @@ import { loadEnv } from './env.ts'
 import { gather } from './sources.ts'
 import { writeIssue } from './write.ts'
 import { ensureArt, imageUrl } from './art.ts'
+import { draftDailyRound, publishDailyRound } from './games-daily.ts'
 
 loadEnv()
 
@@ -65,6 +66,16 @@ async function main() {
 
   const issue = await writeIssue(items, day.long)
   console.log(`[daily] written by ${issue.provider}/${issue.model}, ${issue.cited} sources, ${issue.markdown.length} chars`)
+
+  if (!dry && !draft && !backDay) {
+    try {
+      const round = await draftDailyRound(day.ymd)
+      const created = await publishDailyRound(round)
+      console.log(`[daily] games round ${created ? 'published' : 'already published'} for ${day.ymd} via ${round.provider}/${round.model}`)
+    } catch (error) {
+      console.error(`[daily] games round unavailable: ${error instanceof Error ? error.message : 'generation or publish failed'}`)
+    }
+  }
 
   const markdown = `*${day.long}* · What shipped in AI in the last 24 hours.
 

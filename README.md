@@ -4,6 +4,7 @@
 
 - Subscribe and read: https://ai.bl0ggers.com (the source of truth; subscribers are emailed from there)
 - Mirror: https://ai.newsletter.pit.world (Moshpit name `ai.newsletter`, a static site on c0mpute hosting)
+- Daily game: an original ten-question round, generated c0mpute-first and published on https://pit.world/games/
 
 ## How it flows
 
@@ -12,6 +13,7 @@
             gather: rssamplifier AI topic river + nichedb (models, MCP servers, research, news)
             write:  @profullstack/ai-providers, c0mpute first, OpenAI/Anthropic fallback
                     (the model cites items by number; we insert the real links)
+            game:   generate one original ten-question round, c0mpute first, publish to pit.world
 06:00 PT  POST ai.bl0ggers.com/api/v1/posts  channel=newsletter, broadcast  -> subscribers emailed
             bl0ggers emits post.published (Standard Webhooks, @profullstack/webhooks)
           -> https://ai-newsletter.pwa.pit.world/webhooks/bl0ggers (dev2 edge -> vienna:3296)
@@ -50,4 +52,6 @@ unsubscribe link plus RFC 8058 List-Unsubscribe/-Post headers; opt-outs are
 global in myna and pulled (`sync-optouts`) before each send, and Resend
 bounced/complained addresses from the last 48 h are opted out first. Ends with
 the @profullstack/cross-promo block. `--test <addr>` sends one copy, `--dry-run`
-prints the body.
+prints the body. Confirmed daily-game opt-ins and the AI daily list are deduplicated into
+one Myna message per address; users on both lists receive a combined issue and game round.
+Game signups are double opt-in and each message has Myna's one-click unsubscribe.

@@ -38,3 +38,16 @@ Code `/mnt/vdb/src/ai.newsletter`, data `/mnt/vdb/ai-newsletter` (issues, built 
 publisher's own c0mpute identity under `node/`, `env`). Units in `deploy/` run as `anthony`:
 `ai-newsletter.service` (receiver) and `ai-newsletter-daily.timer`. See `deploy/env.example`.
 c0mpute hosting work never runs on dev2.
+
+## Profullstack users (dev2, myna)
+
+`src/profullstack-send.ts` mails each day's issue to every Profullstack user
+(myna list `AI_MYNA_LIST`, default `profullstack-users-2026-12-04`) at 06:15
+Pacific, after the issue is live. It runs on dev2, where myna and the bl0ggers
+database are: user units `deploy/ai-newsletter-myna.{service,timer}`, code in
+`~/.local/share/ai-newsletter-myna/app`. Every message carries myna's footer
+unsubscribe link plus RFC 8058 List-Unsubscribe/-Post headers; opt-outs are
+global in myna and pulled (`sync-optouts`) before each send, and Resend
+bounced/complained addresses from the last 48 h are opted out first. Ends with
+the @profullstack/cross-promo block. `--test <addr>` sends one copy, `--dry-run`
+prints the body.

@@ -1,0 +1,12 @@
+# dev2 (apps.buffalo), user unit as anthony: mails the day's issue to the
+# Profullstack users list through myna. See src/profullstack-send.ts.
+[Unit]
+Description=AI News Daily -> Profullstack users (myna)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/ai-newsletter-myna/app
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mise/shims/bun src/profullstack-send.ts
+TimeoutStartSec=90min

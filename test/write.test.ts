@@ -1,10 +1,18 @@
 import { expect, test } from 'bun:test'
-import { dropRepeats, firstSentence, linkCitations, parseIssue, shortlist } from '../src/write.ts'
+import { attachStoryImages, dropRepeats, firstSentence, linkCitations, parseIssue, shortlist } from '../src/write.ts'
 import { decode, parseRss } from '../src/sources.ts'
 import type { Item } from '../src/sources.ts'
 
 const it = (n: number, section: Item['section'] = 'news'): Item => ({
   source: 't', section, title: `t${n}`, url: `https://ex${n}.com/a`, summary: '', at: new Date().toISOString(),
+})
+
+test('source thumbnails are stored as email-only comments', () => {
+  const item = { ...it(1), image_url: 'https://cdn.example.com/photo.jpg' }
+  const markdown = '- **Acme**: A story [[ex1.com]](https://ex1.com/a)'
+  const withImage = attachStoryImages(markdown, [item])
+  expect(withImage).toContain('<!-- newsletter-image:https://cdn.example.com/photo.jpg -->')
+  expect(withImage).not.toContain('![Story image]')
 })
 
 test('citations become real links; unknown numbers are dropped', () => {

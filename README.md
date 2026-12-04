@@ -51,3 +51,23 @@ global in myna and pulled (`sync-optouts`) before each send, and Resend
 bounced/complained addresses from the last 48 h are opted out first. Ends with
 the @profullstack/cross-promo block. `--test <addr>` sends one copy, `--dry-run`
 prints the body.
+
+### Email layouts and experiments
+
+The Profullstack send renders three email-safe, table-based layouts from the
+`editorial`, `split`, and `midnight` @profullstack/css looks. Each variant has
+inline colors, a date and read-online bar, hero art, a welcome and teaser,
+numbered story cards with source thumbnails where feeds provide them, a tool
+quick-start, recent archive links, and Myna's normal unsubscribe footer.
+`--test <addr>` sends one copy of each layout to that address and never starts
+a list send.
+
+For a live issue, the pipeline registers its HTTPS links and experiment with
+ai.bl0ggers.com, then gives the three rendered layouts to Myna. Myna's stable
+per-contact split is preserved. First-party links and the open pixel record
+unique events by issue and variant. Delivery IDs are synced back without email
+addresses. The publication dashboard's Email performance page shows counts;
+the unique click-through rate picks a winner only after 500 sends per layout
+and a Bonferroni-adjusted 5% significance threshold. A selected layout becomes
+the default for later publication emails. Open rates are reported, not used
+for winner selection, because mailbox image proxies can inflate them.

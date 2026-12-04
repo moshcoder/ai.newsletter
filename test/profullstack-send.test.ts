@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { buildBody, pacificDate, partitionRecipients, subscriberEmails } from '../src/profullstack-send'
+import { buildBody, pacificDate, partitionRecipients, selectEmailLayouts, subscriberEmails } from '../src/profullstack-send'
 import { buildEmailLayouts } from '../src/newsletter-email'
 import { parseRss } from '../src/sources'
 
@@ -72,6 +72,13 @@ describe('profullstack-users send', () => {
       expect(layout.html).toContain('https://ai.bl0ggers.com/issues/daily-test')
       expect(layout.html).not.toContain('<script')
     }
+  })
+
+  it('uses only the selected layout after a significant winner is saved', () => {
+    const layouts = buildEmailLayouts({ ...issue, published_at: '2026-12-04T14:00:00Z' })
+    expect(selectEmailLayouts(layouts, 'midnight').map((layout) => layout.id)).toEqual(['midnight'])
+    expect(selectEmailLayouts(layouts, 'look:split').map((layout) => layout.id)).toEqual(['editorial', 'split', 'midnight'])
+    expect(selectEmailLayouts(layouts, null)).toHaveLength(3)
   })
 
   it('skips the date deck before the first section instead of turning it into story one', () => {

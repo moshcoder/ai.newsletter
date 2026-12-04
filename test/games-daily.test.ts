@@ -12,11 +12,13 @@ describe('daily games generation and publishing', () => {
     let request: any
     const round = await draftDailyRound('2026-12-04', async (req) => {
       request = req
-      return { text: content('2026-12-04'), provider: 'c0mpute', model: 'qwen-test' }
+      return { object: JSON.parse(content('2026-12-04')), provider: 'c0mpute', model: 'qwen-test' }
     })
     expect(request.timeoutMs).toBe(45_000)
-    expect(request.json).toBe(true)
     expect(request.feature).toBe('daily-games-trivia')
+    expect(request.models).toEqual({ anthropic: 'claude-opus-5' })
+    expect(request.jsonSchema.properties.questions.minItems).toBe(10)
+    expect(request.schema(JSON.parse(content('2026-12-04'))).questions).toHaveLength(10)
     expect(round.questions).toHaveLength(10)
     expect(round.provider).toBe('c0mpute')
   })

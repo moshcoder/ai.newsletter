@@ -15,6 +15,7 @@ export type Item = {
   url: string
   summary: string
   at: string
+  image_url?: string
 }
 
 const RSSAMP_TOPICS = 'ai,llm,machine-learning,openai,anthropic,chatgpt,generative-ai,ai-agents,claude,gemini'
@@ -42,6 +43,14 @@ function tag(block: string, name: string): string {
   return m ? decode(m[1]) : ''
 }
 
+function imageFromRss(block: string): string | undefined {
+  const raw = block.match(/<(?:media:(?:content|thumbnail)|enclosure)\b[^>]*\burl=["']([^"']+)["'][^>]*>/i)?.[1]
+    ?? block.match(/<img\b[^>]*\bsrc=["']([^"']+)["'][^>]*>/i)?.[1]
+  if (!raw) return undefined
+  const url = decode(raw)
+  try { return new URL(url).protocol === 'https:' ? url : undefined } catch { return undefined }
+}
+
 export function parseRss(xml: string, source: string): Item[] {
   const out: Item[] = []
   for (const m of xml.matchAll(/<item>([\s\S]*?)<\/item>/gi)) {
@@ -51,7 +60,7 @@ export function parseRss(xml: string, source: string): Item[] {
     if (!url || !title) continue
     const when = Date.parse(tag(b, 'pubDate') || tag(b, 'dc:date'))
     if (!Number.isFinite(when)) continue
-    out.push({ source, section: 'news', title, url, summary: tag(b, 'description').slice(0, 400), at: new Date(when).toISOString() })
+    out.push({ source, section: 'news', title, url, summary: tag(b, 'description').slice(0, 400), at: new Date(when).toISOString(), image_url: imageFromRss(b) })
   }
   return out
 }
@@ -113,9 +122,15 @@ function fromNiche(rows: any[], source: string, section: Item['section']): Item[
       title: String(r.title),
       url: String(r.url),
       summary: String(r.summary ?? '').slice(0, 400),
+      image_url: validImage(r.image_url ?? r.image ?? r.thumbnail),
       // a model offering's published_at is the model's release date; updated_at is when nichedb saw it change
       at: new Date(r.updated_at ?? r.published_at ?? 0).toISOString(),
     }))
+}
+
+function validImage(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  try { return new URL(value).protocol === 'https:' ? value : undefined } catch { return undefined }
 }
 
 export const AI_WORDS =

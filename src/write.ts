@@ -112,7 +112,9 @@ export async function writeIssue(items: Item[], day: string): Promise<Issue> {
       console.error(`[write] ${lastErr}`)
       continue
     }
-    const { markdown, cited } = linkCitations(parsed.body, list)
+    const linked = linkCitations(parsed.body, list)
+    const markdown = attachStoryImages(linked.markdown, list)
+    const { cited } = linked
     if (cited < 6 || markdown.length < 700) {
       lastErr = `attempt ${attempt} (${res.provider}): only ${cited} citations / ${markdown.length} chars`
       console.error(`[write] ${lastErr}`)
@@ -123,6 +125,16 @@ export async function writeIssue(items: Item[], day: string): Promise<Issue> {
     return { title: parsed.title, excerpt, markdown: body, provider: res.provider, model: res.model, cited }
   }
   throw new Error(`could not write a usable issue: ${lastErr}`)
+}
+
+/** Keep source thumbnails in Markdown comments: web pages omit them; email cards can read them. */
+export function attachStoryImages(markdown: string, list: Item[]): string {
+  let out = markdown
+  for (const item of list) {
+    if (!item.image_url || !out.includes(`](${item.url})`)) continue
+    out = out.replace(`](${item.url})`, `](${item.url}) <!-- newsletter-image:${item.image_url} -->`)
+  }
+  return out
 }
 
 /** Drop a bullet whose every link already appeared earlier (small models repeat the top story in each section). */

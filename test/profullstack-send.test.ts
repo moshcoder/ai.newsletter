@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'bun:test'
 import { buildBody, pacificDate } from '../src/profullstack-send'
+import { buildEmailLayouts } from '../src/newsletter-email'
+import { parseRss } from '../src/sources'
 
 describe('profullstack-users send', () => {
   const issue = {
@@ -23,5 +25,55 @@ describe('profullstack-users send', () => {
   it('uses the Pacific date', () => {
     expect(pacificDate(new Date('2026-12-04T07:59:00Z'))).toBe('2026-12-03')
     expect(pacificDate(new Date('2026-12-04T14:15:00Z'))).toBe('2026-12-04')
+  })
+
+  it('keeps safe RSS thumbnail URLs for numbered email story cards', () => {
+    const [item] = parseRss('<rss><channel><item><title>AI launch</title><link>https://example.com/story</link><pubDate>Fri, 04 Dec 2026 14:00:00 GMT</pubDate><media:thumbnail url="https://cdn.example.com/photo.jpg" /></item></channel></rss>', 'test')
+    expect(item?.image_url).toBe('https://cdn.example.com/photo.jpg')
+    const [unsafe] = parseRss('<rss><channel><item><title>AI launch</title><link>https://example.com/story</link><pubDate>Fri, 04 Dec 2026 14:00:00 GMT</pubDate><media:thumbnail url="http://cdn.example.com/photo.jpg" /></item></channel></rss>', 'test')
+    expect(unsafe?.image_url).toBeUndefined()
+  })
+
+  it('builds three table-based theme layouts with images, issue links, and the email sections', () => {
+    const layouts = buildEmailLayouts({
+      slug: 'daily-test', title: 'Models and tools', excerpt: 'A compact tour of today’s releases.',
+      markdown: '## Spotted and shipped\n- **Acme**: A new model [[acme.com]](https://acme.com/news) <!-- newsletter-image:https://cdn.acme.com/story.jpg -->\n\n## Tools and MCP servers\n- **Toolbox**: A new way to inspect repositories [[tools.dev]](https://tools.dev/)',
+      image_url: 'https://ai.bl0ggers.com/hero.jpg', published_at: '2026-12-04T14:00:00Z',
+      trending: [{ title: 'Earlier issue', url: 'https://ai.bl0ggers.com/issues/older' }],
+    }, undefined, '### More tools from Profullstack\n- Try the playground [here](https://profullstack.com/playground)')
+    expect(layouts.map((layout) => layout.id)).toEqual(['editorial', 'split', 'midnight'])
+    for (const layout of layouts) {
+      expect(layout.html).toContain('role="presentation"')
+      expect(layout.html).toContain('In today’s newsletter')
+      expect(layout.html).toContain('Today in AI')
+      expect(layout.html).toContain('A practical starting point')
+      expect(layout.html).toContain('More from the archive')
+      expect(layout.html).toContain('From Profullstack')
+      expect(layout.html).toContain('https://profullstack.com/playground')
+      expect(layout.html).toContain('https://cdn.acme.com/story.jpg')
+      expect(layout.html).toContain('<img src="https://cdn.acme.com/story.jpg"')
+      expect(layout.html).toContain('https://ai.bl0ggers.com/issues/daily-test')
+      expect(layout.html).not.toContain('<script')
+    }
+  })
+
+  it('skips the date deck before the first section instead of turning it into story one', () => {
+    const layouts = buildEmailLayouts({
+      ...issue, published_at: '2026-12-04T14:00:00Z',
+      markdown: '*Friday, December 4 · What shipped in AI today.*\n\n## Top story\n- **Acme**: A release [[acme.com]](https://acme.com/story)',
+    })
+    expect(layouts[0]?.html).not.toContain('What shipped in AI today.')
+    expect(layouts[0]?.html).toContain('Acme')
+  })
+
+  it('uses first-party click and open links for each variant when tracking is enabled', () => {
+    const htmlLayouts = buildEmailLayouts({ ...issue, markdown: '## Spotted and shipped\n- **Acme**: News [[acme.com]](https://acme.com/news)', published_at: '2026-12-04T14:00:00Z' }, {
+      origin: 'https://ai.bl0ggers.com', experimentId: '10000000-0000-4000-8000-000000000001',
+      linkMap: { 'https://acme.com/news': '20000000-0000-4000-8000-000000000001', 'https://ai.bl0ggers.com/issues/ai-news-2026-12-04': '20000000-0000-4000-8000-000000000002' },
+    })
+    expect(htmlLayouts[0]?.html).toContain('click?l=20000000-0000-4000-8000-000000000001&amp;v=A')
+    expect(htmlLayouts[1]?.html).toContain('open?e=10000000-0000-4000-8000-000000000001&amp;v=B')
+    expect(htmlLayouts[2]?.html).toContain('v=C')
+    expect(htmlLayouts[0]?.html).toContain('{{newsletter.messageId}}')
   })
 })

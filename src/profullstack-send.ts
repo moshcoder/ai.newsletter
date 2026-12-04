@@ -19,10 +19,11 @@
  * Idempotent: the myna issue id is ai-daily-<date>; once it exists and has
  * gone out, a re-run does nothing (myna's ledger also never mails anyone twice).
  */
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promoBlock } from '@profullstack/cross-promo'
+import { buildEmailLayouts, type Tracking } from './newsletter-email.ts'
 
 export const PUBLICATION_ID = process.env.AI_PUBLICATION_ID ?? '3eb5ea7e-317d-4cd1-81b0-c60a97397cff'
 export const SITE = 'ai.bl0ggers.com'
@@ -38,6 +39,7 @@ export type Issue = {
   markdown: string
   image_url: string | null
   published_at: string
+  trending?: Array<{ title: string; url: string }>
 }
 
 export function pacificDate(now = new Date()): string {
@@ -53,7 +55,10 @@ function sh(cmd: string[], input?: string): { code: number; out: string; err: st
 export function fetchIssue(ymd: string): Issue | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(ymd)) throw new Error(`bad date ${ymd}`)
   const sql = `select row_to_json(t) from (select slug, title, meta_description as excerpt, content_markdown as markdown,
-    image_url, published_at from blog_posts where publication_id = '${PUBLICATION_ID}' and channel = 'newsletter'
+    image_url, published_at, (select coalesce(json_agg(json_build_object('title', recent.title, 'url', 'https://ai.bl0ggers.com/issues/' || recent.slug)), '[]'::json)
+      from (select title, slug from blog_posts where publication_id = '${PUBLICATION_ID}' and channel = 'newsletter'
+        and status = 'published' and published_at < p.published_at order by published_at desc limit 3) recent) as trending
+    from blog_posts p where publication_id = '${PUBLICATION_ID}' and channel = 'newsletter'
     and status = 'published' and published_at <= now() and source_id = '${PUBLICATION_ID}:ai-daily:${ymd}') t`
   const r = sh(['docker', 'exec', '-i', DB, 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-v', 'ON_ERROR_STOP=1'], sql)
   if (r.code !== 0) throw new Error(`psql: ${r.err.trim()}`)
@@ -76,15 +81,16 @@ export function buildBody(issue: Issue, promoMarkdown: string): string {
   return `${parts.filter(Boolean).join('\n\n')}\n`
 }
 
-/** RESEND_API_KEY for the bounce sweep, read from the logicsrc vault at run time (never stored). */
-function resendKey(): string | null {
-  if (process.env.RESEND_SWEEP_KEY) return process.env.RESEND_SWEEP_KEY
-  const dir = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? tmpdir(), 'ai-myna-'))
+/** Read one existing production secret from the logicsrc vault without persisting it. */
+function vaultValue(name: string): string | null {
+  const dir = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? homedir(), 'ai-newsletter-vault-'))
+  chmodSync(dir, 0o700)
   const file = join(dir, 'env')
   try {
     const r = sh(['logicsrc', 'teams', 'pull', 'profullstack', 'ai-profullstack-com', 'prod', '--env', file])
     if (r.code !== 0) return null
-    const m = readFileSync(file, 'utf8').match(/^RESEND_API_KEY=["']?([^"'\n]+)/m)
+    chmodSync(file, 0o600)
+    const m = readFileSync(file, 'utf8').match(new RegExp(`^${name}=["']?([^"'\\n]+)`, 'm'))
     return m?.[1] ?? null
   } catch {
     return null
@@ -92,6 +98,15 @@ function resendKey(): string | null {
     try { writeFileSync(file, '0'.repeat(256)) } catch {}
     rmSync(dir, { recursive: true, force: true })
   }
+}
+
+/** RESEND_API_KEY for the bounce sweep, read from the logicsrc vault at run time (never stored). */
+function resendKey(): string | null {
+  return process.env.RESEND_SWEEP_KEY ?? process.env.RESEND_API_KEY ?? vaultValue('RESEND_API_KEY')
+}
+
+function bl0ggersKey(): string | null {
+  return process.env.BL0GGERS_API_KEY ?? vaultValue('BL0GGERS_API_KEY')
 }
 
 /** Addresses Resend marked bounced or complained in the last `hours`. */
@@ -123,6 +138,71 @@ function issueStatus(id: string): string | null {
   return r.out.split('\n')[0]?.trim().split(/\s+/)[1] ?? 'unknown'
 }
 
+function issueLinks(issue: Issue, promoMarkdown = ''): string[] {
+  const web = `https://${SITE}/issues/${issue.slug}?utm_source=profullstack-users&utm_medium=email&utm_campaign=ai-daily`
+  const links = [web, `https://${SITE}/issues/${issue.slug}`, `https://${SITE}/issues?utm_source=profullstack-users&utm_medium=email&utm_campaign=ai-daily`, `https://${SITE}/join?utm_source=profullstack-users&utm_medium=email&utm_campaign=ai-daily`]
+  for (const match of issue.markdown.matchAll(/\]\((https?:[^)\s]+)\)/g)) links.push(match[1]!)
+  for (const item of issue.trending ?? []) links.push(item.url)
+  for (const match of promoMarkdown.matchAll(/\]\((https?:[^)\s]+)\)/g)) links.push(match[1]!)
+  return [...new Set(links.filter((url) => { try { return new URL(url).protocol === 'https:' } catch { return false } }))].slice(0, 150)
+}
+
+async function registerExperiment(issue: Issue, ymd: string, promoMarkdown = ''): Promise<Tracking> {
+  const key = bl0ggersKey()
+  if (!key) throw new Error('BL0GGERS_API_KEY is not set; refusing to send an untracked split.')
+  const base = (process.env.BL0GGERS_BASE ?? 'https://ai.bl0ggers.com').replace(/\/$/, '')
+  const variants = [
+    { key: 'A', template_id: 'editorial', name: 'Editorial Notes' },
+    { key: 'B', template_id: 'split', name: 'Signal Split' },
+    { key: 'C', template_id: 'midnight', name: 'Midnight Brief' },
+  ]
+  const response = await fetch(`${base}/api/v1/email-experiments`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ external_id: `ai-daily:${ymd}`, slug: issue.slug, title: issue.title, variants, links: issueLinks(issue, promoMarkdown) }),
+    signal: AbortSignal.timeout(30_000),
+  })
+  const body = await response.json().catch(() => ({})) as { ok?: boolean; data?: { id?: string; link_map?: Record<string, string>; tracking_origin?: string }; error?: string }
+  if (!response.ok || !body.ok || !body.data?.id || !body.data.link_map || !body.data.tracking_origin)
+    throw new Error(`bl0ggers experiment setup failed (${response.status}): ${body.error ?? 'invalid response'}`)
+  return { experimentId: body.data.id, linkMap: body.data.link_map, origin: body.data.tracking_origin }
+}
+
+function writeLayoutsFile(layouts: ReturnType<typeof buildEmailLayouts>): { dir: string; file: string } {
+  const dir = mkdtempSync(join(process.env.XDG_RUNTIME_DIR ?? homedir(), 'ai-newsletter-email-'))
+  chmodSync(dir, 0o700)
+  const file = join(dir, 'variants.json')
+  writeFileSync(file, JSON.stringify(layouts), { mode: 0o600 })
+  return { dir, file }
+}
+
+async function syncExperiment(ymd: string): Promise<void> {
+  const key = bl0ggersKey()
+  if (!key) return
+  const id = `ai-daily-${ymd}`
+  const show = sh(['myna', 'newsletter', 'show', id, '--json'])
+  if (show.code !== 0) return
+  let newsletter: { deliveries?: Array<{ state: string; msgId?: string; variant?: string; at?: string }> }
+  try { newsletter = JSON.parse(show.out) } catch { return }
+  const deliveries = (newsletter.deliveries ?? []).filter((delivery) => delivery.state === 'sent' && delivery.msgId && delivery.variant)
+    .map((delivery) => ({ message_id: delivery.msgId!, variant: delivery.variant!, sent_at: delivery.at ?? new Date().toISOString() }))
+  if (!deliveries.length) return
+  const base = (process.env.BL0GGERS_BASE ?? 'https://ai.bl0ggers.com').replace(/\/$/, '')
+  const lookup = await fetch(`${base}/api/v1/email-experiments?external_id=${encodeURIComponent(`ai-daily:${ymd}`)}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) })
+  const found = await lookup.json().catch(() => ({})) as { data?: { id?: string } }
+  if (!lookup.ok || !found.data?.id) return
+  const response = await fetch(`${base}/api/v1/email-experiments/${found.data.id}/deliveries`, {
+    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ deliveries }), signal: AbortSignal.timeout(30_000),
+  })
+  if (!response.ok) console.error(`[pfs-send] delivery stats sync failed for ${ymd}: HTTP ${response.status}`)
+}
+
+function yesterday(ymd: string): string {
+  const day = new Date(`${ymd}T12:00:00Z`)
+  day.setUTCDate(day.getUTCDate() - 1)
+  return day.toISOString().slice(0, 10)
+}
+
 async function main() {
   const args = process.argv.slice(2)
   const flag = (name: string) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined }
@@ -148,25 +228,40 @@ async function main() {
     return
   }
 
+  if (!test) {
+    await syncExperiment(ymd)
+    await syncExperiment(yesterday(ymd))
+  }
+
   const status = issueStatus(id)
   if (status && status !== 'draft' && !test) {
     console.log(`[pfs-send] ${id} is already ${status}; nothing to do`)
     return
   }
 
-  const verb = status ? ['edit', id] : ['create', '--id', id]
-  const made = sh(
-    ['myna', 'newsletter', ...verb, '--subject', subject, '--list', LIST, '--via', VIA, '--reply-to', REPLY_TO,
-      '--cta-set', 'none', '--service', 'Profullstack'],
-    body,
-  )
-  if (made.code !== 0) throw new Error(`myna newsletter ${verb[0]}: ${made.err.trim() || made.out.trim()}`)
+  const tracking = test ? undefined : await registerExperiment(issue, ymd, promo?.markdown ?? '')
+  const layouts = buildEmailLayouts(issue, tracking, promo?.markdown ?? '')
+  const temp = writeLayoutsFile(layouts)
+  try {
+    const verb = status ? ['edit', id] : ['create', '--id', id]
+    const made = sh(
+      ['myna', 'newsletter', ...verb, '--subject', subject, '--list', LIST, '--via', VIA, '--reply-to', REPLY_TO,
+        '--cta-set', 'none', '--email-variants', temp.file, '--service', 'Profullstack'],
+      body,
+    )
+    if (made.code !== 0) throw new Error(`myna newsletter ${verb[0]}: ${made.err.trim() || made.out.trim()}`)
 
-  if (test) {
-    const r = sh(['myna', 'newsletter', 'send', id, '--to', test, '--via', VIA])
-    console.log(r.out.trim() || r.err.trim())
-    if (r.code !== 0) throw new Error('test send failed')
-    return
+    if (test) {
+      for (const [index, layout] of layouts.entries()) {
+        const variant = String.fromCharCode(65 + index)
+        const r = sh(['myna', 'newsletter', 'send', id, '--to', test, '--variant', variant, '--via', VIA])
+        console.log(`${layout.name}: ${r.out.trim() || r.err.trim()}`)
+        if (r.code !== 0) throw new Error(`test send failed for variant ${variant}`)
+      }
+      return
+    }
+  } finally {
+    rmSync(temp.dir, { recursive: true, force: true })
   }
 
   const key = resendKey()

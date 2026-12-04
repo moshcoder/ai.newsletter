@@ -75,7 +75,6 @@ const prompt = (day: string): ObjectRequest<RoundContent> => ({
   jsonSchema: roundJsonSchema,
   models: { anthropic: 'claude-opus-5' },
   maxTokens: 3000,
-  temperature: 0.35,
   system: 'Write original, accurate trivia for a short daily browser game about the open web, internet history, browsers, computing culture, and curious science. Use stable facts. Avoid current events, trick wording, disputed claims, copyrighted game worlds, and references to existing quiz brands. Return exactly ten questions with ids q1 through q10. Every question needs one clear correct answer, four distinct short options, a zero-based answer index, and a brief factual explanation. Do not add citations, Markdown, code fences, or extra fields.',
   user: `Create today's original round for ${day}. Return JSON in this shape: {"date":"${day}","topic":"short theme","questions":[{"id":"q1","prompt":"...","options":["...","...","...","..."],"answer":0,"explanation":"..."}]}. Use exactly ten questions.`,
 })

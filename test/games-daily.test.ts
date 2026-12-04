@@ -17,6 +17,7 @@ describe('daily games generation and publishing', () => {
     expect(request.timeoutMs).toBe(45_000)
     expect(request.feature).toBe('daily-games-trivia')
     expect(request.models).toEqual({ anthropic: 'claude-opus-5' })
+    expect(request.temperature).toBeUndefined()
     expect(request.jsonSchema.properties.questions.minItems).toBe(10)
     expect(request.schema(JSON.parse(content('2026-12-04'))).questions).toHaveLength(10)
     expect(round.questions).toHaveLength(10)

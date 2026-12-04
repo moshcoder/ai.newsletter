@@ -54,6 +54,11 @@ bounced/complained addresses from the last 48 h are opted out first. Ends with
 the @profullstack/cross-promo block. `--test <addr>` sends one copy, `--dry-run`
 prints the body.
 
+Myna loads its private environment from `AI_MYNA_ENV` or
+`~/.local/share/ai-newsletter-myna/env`. The daily games cohort needs
+`PIT_ADMIN_TOKEN` there to read confirmed opt-ins; keep the file owned by
+`anthony` with mode `0600`.
+
 ### Email layouts and experiments
 
 The Profullstack send renders three email-safe, table-based layouts from the

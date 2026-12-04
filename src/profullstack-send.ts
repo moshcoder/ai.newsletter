@@ -23,8 +23,11 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promoBlock } from '@profullstack/cross-promo'
+import { loadEnv } from './env.ts'
 import { buildEmailLayouts, type Layout, type Tracking } from './newsletter-email.ts'
 import { gameEmailBody } from './games-daily.ts'
+
+loadEnv(process.env.AI_MYNA_ENV ?? join(homedir(), '.local', 'share', 'ai-newsletter-myna', 'env'))
 
 export const PUBLICATION_ID = process.env.AI_PUBLICATION_ID ?? '3eb5ea7e-317d-4cd1-81b0-c60a97397cff'
 export const SITE = 'ai.bl0ggers.com'

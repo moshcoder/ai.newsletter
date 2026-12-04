@@ -4,6 +4,7 @@
 
 - Subscribe and read: https://ai.bl0ggers.com (the source of truth; subscribers are emailed from there)
 - Mirror: https://ai.newsletter.pit.world (Moshpit name `ai.newsletter`, a static site on c0mpute hosting)
+- Daily game: an original ten-question round, generated c0mpute-first and published on https://pit.world/games/
 
 ## How it flows
 
@@ -12,6 +13,7 @@
             gather: rssamplifier AI topic river + nichedb (models, MCP servers, research, news)
             write:  @profullstack/ai-providers, c0mpute first, OpenAI/Anthropic fallback
                     (the model cites items by number; we insert the real links)
+            game:   generate one original ten-question round, c0mpute first, publish to pit.world
 06:00 PT  POST ai.bl0ggers.com/api/v1/posts  channel=newsletter, broadcast  -> subscribers emailed
             bl0ggers emits post.published (Standard Webhooks, @profullstack/webhooks)
           -> https://ai-newsletter.pwa.pit.world/webhooks/bl0ggers (dev2 edge -> vienna:3296)
@@ -71,3 +73,8 @@ the unique click-through rate picks a winner only after 500 sends per layout
 and a Bonferroni-adjusted 5% significance threshold. A selected layout becomes
 the default for later publication emails. Open rates are reported, not used
 for winner selection, because mailbox image proxies can inflate them.
+
+Confirmed daily-game opt-ins and the AI daily list are deduplicated into one
+Myna message per address; users on both lists receive the AI issue and game
+round together. Game signups are double opt-in and game messages include
+Myna's one-click unsubscribe.

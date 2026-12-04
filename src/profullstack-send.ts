@@ -23,7 +23,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { promoBlock } from '@profullstack/cross-promo'
-import { buildEmailLayouts, type Tracking } from './newsletter-email.ts'
+import { buildEmailLayouts, type Layout, type Tracking } from './newsletter-email.ts'
 import { gameEmailBody } from './games-daily.ts'
 
 export const PUBLICATION_ID = process.env.AI_PUBLICATION_ID ?? '3eb5ea7e-317d-4cd1-81b0-c60a97397cff'
@@ -214,15 +214,31 @@ function issueLinks(issue: Issue, promoMarkdown = ''): string[] {
   return [...new Set(links.filter((url) => { try { return new URL(url).protocol === 'https:' } catch { return false } }))].slice(0, 150)
 }
 
-async function registerExperiment(issue: Issue, ymd: string, promoMarkdown = ''): Promise<Tracking> {
+const EMAIL_VARIANTS: Array<{ template_id: Layout['id']; name: string }> = [
+  { template_id: 'editorial', name: 'Editorial Notes' },
+  { template_id: 'split', name: 'Signal Split' },
+  { template_id: 'midnight', name: 'Midnight Brief' },
+]
+
+export function selectEmailLayouts(layouts: Layout[], selectedTemplateId: string | null | undefined): Layout[] {
+  const selected = layouts.find((layout) => layout.id === selectedTemplateId)
+  return selected ? [selected] : layouts
+}
+
+async function registerExperiment(issue: Issue, ymd: string, promoMarkdown = ''): Promise<{ tracking: Tracking; selectedTemplateId: string | null }> {
   const key = bl0ggersKey()
   if (!key) throw new Error('BL0GGERS_API_KEY is not set; refusing to send an untracked split.')
   const base = (process.env.BL0GGERS_BASE ?? 'https://ai.bl0ggers.com').replace(/\/$/, '')
-  const variants = [
-    { key: 'A', template_id: 'editorial', name: 'Editorial Notes' },
-    { key: 'B', template_id: 'split', name: 'Signal Split' },
-    { key: 'C', template_id: 'midnight', name: 'Midnight Brief' },
-  ]
+  const selectedResponse = await fetch(`${base}/api/v1/email-experiments?selected_template=1`, {
+    headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000),
+  })
+  const selectedBody = await selectedResponse.json().catch(() => ({})) as { ok?: boolean; data?: { selected_template_id?: string | null }; error?: string }
+  if (!selectedResponse.ok || !selectedBody.ok)
+    throw new Error(`bl0ggers selected email template lookup failed (${selectedResponse.status}): ${selectedBody.error ?? 'invalid response'}`)
+  const selectedVariant = EMAIL_VARIANTS.find((variant) => variant.template_id === selectedBody.data?.selected_template_id)
+  const candidateVariants = selectedVariant ? [selectedVariant] : EMAIL_VARIANTS
+  const variants = candidateVariants.map((variant, index) => ({ key: String.fromCharCode(65 + index), ...variant }))
+  const selectedTemplateId = selectedVariant?.template_id ?? null
   const response = await fetch(`${base}/api/v1/email-experiments`, {
     method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
     body: JSON.stringify({ external_id: `ai-daily:${ymd}`, slug: issue.slug, title: issue.title, variants, links: issueLinks(issue, promoMarkdown) }),
@@ -231,7 +247,10 @@ async function registerExperiment(issue: Issue, ymd: string, promoMarkdown = '')
   const body = await response.json().catch(() => ({})) as { ok?: boolean; data?: { id?: string; link_map?: Record<string, string>; tracking_origin?: string }; error?: string }
   if (!response.ok || !body.ok || !body.data?.id || !body.data.link_map || !body.data.tracking_origin)
     throw new Error(`bl0ggers experiment setup failed (${response.status}): ${body.error ?? 'invalid response'}`)
-  return { experimentId: body.data.id, linkMap: body.data.link_map, origin: body.data.tracking_origin }
+  return {
+    tracking: { experimentId: body.data.id, linkMap: body.data.link_map, origin: body.data.tracking_origin },
+    selectedTemplateId,
+  }
 }
 
 function writeLayoutsFile(layouts: ReturnType<typeof buildEmailLayouts>): { dir: string; file: string } {
@@ -397,8 +416,8 @@ async function main() {
   const alreadyMailedToday = Boolean(legacyStatus && legacyStatus !== 'draft')
   let sent = 0
   if (!alreadyMailedToday && cohorts.aiOnly.length) {
-    const tracking = await registerExperiment(issue, ymd, promoText)
-    const layouts = buildEmailLayouts(issue, tracking, promoText)
+    const experiment = await registerExperiment(issue, ymd, promoText)
+    const layouts = selectEmailLayouts(buildEmailLayouts(issue, experiment.tracking, promoText), experiment.selectedTemplateId)
     if (sendCohort({ id, list: lists.ai, subject, body, layouts })) sent++
   }
   if (round && cohorts.gameOnly.length && sendCohort({

@@ -32,7 +32,8 @@ describe('daily games generation and publishing', () => {
     expect(email).toContain('A. Alpha')
     expect(email).not.toContain('"answer"')
     expect(email).not.toContain('A stable fact.')
-    expect(email).toContain('https://pit.world/games/')
+    expect(email).toContain('https://pwamart.com/games?utm_source=daily-games')
+    expect(email).not.toContain('pit.world/games')
     expect(email.trim().endsWith('- A useful tool')).toBe(true)
   })
 

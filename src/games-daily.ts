@@ -129,7 +129,7 @@ export function gameEmailBody(round: { date: string; topic: string; questions: A
     `## Today's quick round: ${round.topic}`,
     'Ten original questions, one cup of coffee. Pick your answers, then open the round to save your score on today’s leaderboard. No prizes or payouts.',
     questions,
-    `[Play today's round and save your score](https://pit.world/games/?utm_source=daily-games&utm_medium=email&utm_campaign=${round.date})`,
+    `[Play today's round and save your score](https://pwamart.com/games?utm_source=daily-games&utm_medium=email&utm_campaign=${round.date})`,
     'You asked for one short daily game. Every game email includes a one-click unsubscribe.',
     promoMarkdown.trim(),
   ].filter(Boolean).join('\n\n') + '\n'

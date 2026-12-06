@@ -4,7 +4,7 @@
 
 - Subscribe and read: https://ai.bl0ggers.com (the source of truth; subscribers are emailed from there)
 - Mirror: https://ai.newsletter.pit.world (Moshpit name `ai.newsletter`, a static site on c0mpute hosting)
-- Daily game: an original ten-question round, generated c0mpute-first and published on https://pit.world/games/
+- Daily game: an original ten-question round, generated c0mpute-first and played on https://pwamart.com/games (the one home for our games; the round API stays on pit.world)
 
 ## How it flows
 

@@ -220,6 +220,24 @@ const EMAIL_VARIANTS: Array<{ template_id: Layout['id']; name: string }> = [
   { template_id: 'midnight', name: 'Midnight Brief' },
 ]
 
+/**
+ * The tracking origin bl0ggers hands back goes into every link of the email.
+ * On 2026-12-18 it came back as http://0.0.0.0:8080 (the container bind) and
+ * every link in the issue was dead. Only accept a public https origin;
+ * otherwise use the bl0ggers base we called, which serves the same routes.
+ */
+export function safeTrackingOrigin(reported: string | undefined, base: string): string {
+  try {
+    const url = new URL(reported ?? '')
+    const host = url.hostname.replace(/^\[|\]$/g, '')
+    const internal = /^(0\.0\.0\.0|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|::1?|localhost)$/i.test(host)
+    if (url.protocol === 'https:' && !internal) return url.origin
+  } catch {
+    // fall through
+  }
+  return new URL(base).origin
+}
+
 export function selectEmailLayouts(layouts: Layout[], selectedTemplateId: string | null | undefined): Layout[] {
   const selected = layouts.find((layout) => layout.id === selectedTemplateId)
   return selected ? [selected] : layouts
@@ -248,7 +266,7 @@ async function registerExperiment(issue: Issue, ymd: string, promoMarkdown = '')
   if (!response.ok || !body.ok || !body.data?.id || !body.data.link_map || !body.data.tracking_origin)
     throw new Error(`bl0ggers experiment setup failed (${response.status}): ${body.error ?? 'invalid response'}`)
   return {
-    tracking: { experimentId: body.data.id, linkMap: body.data.link_map, origin: body.data.tracking_origin },
+    tracking: { experimentId: body.data.id, linkMap: body.data.link_map, origin: safeTrackingOrigin(body.data.tracking_origin, base) },
     selectedTemplateId,
   }
 }

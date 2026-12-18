@@ -123,3 +123,16 @@ describe('runCohortSends', () => {
     expect(result).toEqual({ sent: 0, failures: [] })
   })
 })
+
+describe('safeTrackingOrigin', () => {
+  it('rejects the container bind and other internal origins', async () => {
+    const { safeTrackingOrigin } = await import('../src/profullstack-send.ts')
+    const base = 'https://ai.bl0ggers.com'
+    expect(safeTrackingOrigin('https://0.0.0.0:8080', base)).toBe(base)
+    expect(safeTrackingOrigin('http://ai.bl0ggers.com', base)).toBe(base)
+    expect(safeTrackingOrigin('https://127.0.0.1:3000', base)).toBe(base)
+    expect(safeTrackingOrigin('https://localhost', base)).toBe(base)
+    expect(safeTrackingOrigin(undefined, base)).toBe(base)
+    expect(safeTrackingOrigin('https://bl0ggers.com', base)).toBe('https://bl0ggers.com')
+  })
+})

@@ -414,19 +414,56 @@ async function main() {
   // not send any second message to those addresses; games-only opt-ins remain safe.
   const legacyStatus = issueStatus(id)
   const alreadyMailedToday = Boolean(legacyStatus && legacyStatus !== 'draft')
-  let sent = 0
-  if (!alreadyMailedToday && cohorts.aiOnly.length) {
-    const experiment = await registerExperiment(issue, ymd, promoText)
-    const layouts = selectEmailLayouts(buildEmailLayouts(issue, experiment.tracking, promoText), experiment.selectedTemplateId)
-    if (sendCohort({ id, list: lists.ai, subject, body, layouts })) sent++
-  }
-  if (round && cohorts.gameOnly.length && sendCohort({
-    id: `${id}-games`, list: lists.games, subject: `Today's quick round: ${round.topic}`, body: gameEmailBody(round, promoText),
-  })) sent++
-  if (!alreadyMailedToday && round && cohorts.both.length && sendCohort({
-    id: `${id}-both`, list: lists.both, subject: `${subject} + a quick game`, body: buildCombinedBody(issue, round, promoText),
-  })) sent++
+  const { sent, failures } = await runCohortSends([
+    {
+      name: 'AI-only',
+      enabled: !alreadyMailedToday && cohorts.aiOnly.length > 0,
+      send: async () => {
+        const experiment = await registerExperiment(issue, ymd, promoText)
+        const layouts = selectEmailLayouts(buildEmailLayouts(issue, experiment.tracking, promoText), experiment.selectedTemplateId)
+        return sendCohort({ id, list: lists.ai, subject, body, layouts })
+      },
+    },
+    {
+      name: 'games-only',
+      enabled: Boolean(round) && cohorts.gameOnly.length > 0,
+      send: async () => sendCohort({
+        id: `${id}-games`, list: lists.games, subject: `Today's quick round: ${round!.topic}`, body: gameEmailBody(round!, promoText),
+      }),
+    },
+    {
+      name: 'combined',
+      enabled: !alreadyMailedToday && Boolean(round) && cohorts.both.length > 0,
+      send: async () => sendCohort({
+        id: `${id}-both`, list: lists.both, subject: `${subject} + a quick game`, body: buildCombinedBody(issue, round!, promoText),
+      }),
+    },
+  ])
   console.log(`[pfs-send] ${id}: ${sent} cohort message(s); ${cohorts.aiOnly.length} AI-only, ${cohorts.gameOnly.length} games-only, ${cohorts.both.length} combined recipients${alreadyMailedToday ? '; existing AI issue suppressed repeat sends for today' : ''}. One Myna message per address.`)
+  if (failures.length) throw new Error(`${failures.length} cohort(s) failed: ${failures.join('; ')}`)
+}
+
+export type CohortSend = { name: string; enabled: boolean; send: () => Promise<boolean> }
+
+/**
+ * Send each cohort independently: a failure in one (for example the AI split
+ * missing its bl0ggers tracking key) must never stop the games email from going
+ * out. Failures are collected and reported once every cohort has been tried.
+ */
+export async function runCohortSends(cohorts: CohortSend[]): Promise<{ sent: number; failures: string[] }> {
+  let sent = 0
+  const failures: string[] = []
+  for (const cohort of cohorts) {
+    if (!cohort.enabled) continue
+    try {
+      if (await cohort.send()) sent++
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      console.error(`[pfs-send] ${cohort.name} cohort failed: ${message}`)
+      failures.push(`${cohort.name}: ${message}`)
+    }
+  }
+  return { sent, failures }
 }
 
 if (import.meta.main) {

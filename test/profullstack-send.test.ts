@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test'
-import { buildBody, pacificDate, partitionRecipients, selectEmailLayouts, subscriberEmails } from '../src/profullstack-send'
+import { buildBody, pacificDate, partitionRecipients, runCohortSends, selectEmailLayouts, subscriberEmails } from '../src/profullstack-send'
 import { buildEmailLayouts } from '../src/newsletter-email'
 import { parseRss } from '../src/sources'
 
@@ -99,5 +99,27 @@ describe('profullstack-users send', () => {
     expect(htmlLayouts[1]?.html).toContain('open?e=10000000-0000-4000-8000-000000000001&amp;v=B')
     expect(htmlLayouts[2]?.html).toContain('v=C')
     expect(htmlLayouts[0]?.html).toContain('{{newsletter.messageId}}')
+  })
+})
+
+describe('runCohortSends', () => {
+  it('still sends the games cohort when the AI split fails', async () => {
+    const calls: string[] = []
+    const result = await runCohortSends([
+      { name: 'AI-only', enabled: true, send: async () => { calls.push('ai'); throw new Error('BL0GGERS_API_KEY is not set') } },
+      { name: 'games-only', enabled: true, send: async () => { calls.push('games'); return true } },
+      { name: 'combined', enabled: true, send: async () => { calls.push('both'); return true } },
+    ])
+    expect(calls).toEqual(['ai', 'games', 'both'])
+    expect(result.sent).toBe(2)
+    expect(result.failures).toEqual(['AI-only: BL0GGERS_API_KEY is not set'])
+  })
+
+  it('skips disabled cohorts and does not count already-sent ones', async () => {
+    const result = await runCohortSends([
+      { name: 'AI-only', enabled: false, send: async () => { throw new Error('should not run') } },
+      { name: 'games-only', enabled: true, send: async () => false },
+    ])
+    expect(result).toEqual({ sent: 0, failures: [] })
   })
 })

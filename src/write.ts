@@ -9,6 +9,7 @@
  * dropped, so the issue can only link to things we actually gathered.
  */
 import { llm } from './llm.ts'
+import { ENGLISH_RULE, foreignRatio, isEnglish } from './lang.ts'
 import type { Item } from './sources.ts'
 
 export type Issue = { title: string; excerpt: string; markdown: string; provider: string; model: string; cited: number }
@@ -35,6 +36,7 @@ export function promptFor(list: Item[], day: string): { system: string; user: st
     'Never invent facts, numbers, names or links. Use only the numbered items you are given.',
     'Cite every claim with the item number in square brackets, like [3] or [3][7]. Do not write any URLs.',
     'Skip items that are not about AI. Skip duplicates. It is fine to leave items out.',
+    ENGLISH_RULE,
   ].join(' ')
   const user = `Today is ${day}. Here are today's items:
 
@@ -109,6 +111,12 @@ export async function writeIssue(items: Item[], day: string): Promise<Issue> {
     const parsed = parseIssue(res.text)
     if (!parsed) {
       lastErr = `attempt ${attempt} (${res.provider}): no TITLE/sections`
+      console.error(`[write] ${lastErr}`)
+      continue
+    }
+    const english = `${parsed.title}\n${parsed.excerpt}\n${parsed.body}`
+    if (!isEnglish(english)) {
+      lastErr = `attempt ${attempt} (${res.provider}): not English (${Math.round(foreignRatio(english) * 100)}% non-Latin letters)`
       console.error(`[write] ${lastErr}`)
       continue
     }

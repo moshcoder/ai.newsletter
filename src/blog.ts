@@ -21,6 +21,7 @@ import { loadEnv } from './env.ts'
 import { AI_WORDS, decode, normUrl, type Item } from './sources.ts'
 import { dataDir, loadIssues } from './site.ts'
 import { linkCitations } from './write.ts'
+import { ENGLISH_RULE, isEnglish } from './lang.ts'
 import { ensureArt, imageUrl } from './art.ts'
 import { pacificDay, sixAmPacific } from './daily.ts'
 
@@ -192,6 +193,7 @@ async function main() {
     'Voice: a well-sourced tech reporter. Concrete, calm, specific. No hype words, no filler, no "in conclusion", no lists of buzzwords.',
     'Use only the facts in the numbered sources. Never invent names, numbers, dates, quotes or links. If a detail is uncertain in the source, say so.',
     'Cite facts with the source number in square brackets, like [1] or [2]. Do not write URLs.',
+    ENGLISH_RULE,
   ].join(' ')
   const user = `Date: ${day.long}.
 ${kind === 'incident' ? 'Subject: an AI-agent incident (what an AI system actually did in the world).' : "Subject: the day's top AI story, in depth."}
@@ -243,8 +245,9 @@ DEK: <one sentence summary under 200 characters>
     const markdown = oncePerParagraph(linked.markdown)
     const cited = linked.cited
     const words = markdown.replace(/\[\[[^\]]*\]\]\([^)]*\)/g, '').split(/\s+/).filter(Boolean).length
-    if (!title || start < 0 || words < 450 || cited < 1) {
-      lastErr = `attempt ${attempt} (${res.provider}): title=${!!title} words=${words} cited=${cited}`
+    const english = isEnglish(`${title}\n${dek}\n${markdown}`)
+    if (!title || start < 0 || words < 450 || cited < 1 || !english) {
+      lastErr = `attempt ${attempt} (${res.provider}): title=${!!title} words=${words} cited=${cited} english=${english}`
       console.error(`[blog] ${lastErr}`)
       continue
     }

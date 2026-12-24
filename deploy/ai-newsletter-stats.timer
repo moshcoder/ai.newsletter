@@ -1,0 +1,9 @@
+[Unit]
+Description=Report AI News Daily deliveries to bl0ggers every hour
+
+[Timer]
+OnCalendar=*:40
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

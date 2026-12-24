@@ -25,6 +25,7 @@ import { join } from 'node:path'
 import { promoBlock } from '@profullstack/cross-promo'
 import { buildEmailLayouts, type Layout, type Tracking } from './newsletter-email.ts'
 import { gameEmailBody } from './games-daily.ts'
+import { builtMarkdown, fetchBuilt, type BuiltItem } from './built.ts'
 
 export const PUBLICATION_ID = process.env.AI_PUBLICATION_ID ?? '3eb5ea7e-317d-4cd1-81b0-c60a97397cff'
 export const SITE = 'ai.bl0ggers.com'
@@ -41,6 +42,9 @@ export type Issue = {
   image_url: string | null
   published_at: string
   trending?: Array<{ title: string; url: string }>
+  /** When the issue before this one went out: the start of "what we built since the last issue". */
+  previous_published_at?: string | null
+  built?: BuiltItem[]
 }
 
 export type GameRoundEmail = { date: string; topic: string; questions: Array<{ prompt: string; options: string[] }> }
@@ -88,7 +92,9 @@ export function fetchIssue(ymd: string): Issue | null {
   const sql = `select row_to_json(t) from (select slug, title, meta_description as excerpt, content_markdown as markdown,
     image_url, published_at, (select coalesce(json_agg(json_build_object('title', recent.title, 'url', 'https://ai.bl0ggers.com/issues/' || recent.slug)), '[]'::json)
       from (select title, slug from blog_posts where publication_id = '${PUBLICATION_ID}' and channel = 'newsletter'
-        and status = 'published' and published_at < p.published_at order by published_at desc limit 3) recent) as trending
+        and status = 'published' and published_at < p.published_at order by published_at desc limit 3) recent) as trending,
+    (select max(prev.published_at) from blog_posts prev where prev.publication_id = '${PUBLICATION_ID}' and prev.channel = 'newsletter'
+        and prev.status = 'published' and prev.published_at < p.published_at) as previous_published_at
     from blog_posts p where publication_id = '${PUBLICATION_ID}' and channel = 'newsletter'
     and status = 'published' and published_at <= now() and source_id = '${PUBLICATION_ID}:ai-daily:${ymd}') t`
   const r = sh(['docker', 'exec', '-i', DB, 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-v', 'ON_ERROR_STOP=1'], sql)
@@ -104,6 +110,7 @@ export function buildBody(issue: Issue, promoMarkdown: string): string {
   const parts = [
     issue.image_url ? `[![${issue.title.replace(/[[\]]/g, '')}](${issue.image_url})](${url}?${utm})` : '',
     issue.markdown.trim(),
+    builtMarkdown(issue.built ?? []),
     '---',
     `[Read this issue on the web](${url}?${utm}) · [Past issues](https://${SITE}/issues?${utm}) · [Get it on its own list](https://${SITE}/join?${utm})`,
     'You get AI News Daily because you have an account with a Profullstack product. One click on the unsubscribe link below stops it for good.',
@@ -210,6 +217,7 @@ function issueLinks(issue: Issue, promoMarkdown = ''): string[] {
   const links = [web, `https://${SITE}/issues/${issue.slug}`, `https://${SITE}/issues?utm_source=profullstack-users&utm_medium=email&utm_campaign=ai-daily`, `https://${SITE}/join?utm_source=profullstack-users&utm_medium=email&utm_campaign=ai-daily`]
   for (const match of issue.markdown.matchAll(/\]\((https?:[^)\s]+)\)/g)) links.push(match[1]!)
   for (const item of issue.trending ?? []) links.push(item.url)
+  for (const item of issue.built ?? []) links.push(item.url)
   for (const match of promoMarkdown.matchAll(/\]\((https?:[^)\s]+)\)/g)) links.push(match[1]!)
   return [...new Set(links.filter((url) => { try { return new URL(url).protocol === 'https:' } catch { return false } }))].slice(0, 150)
 }
@@ -355,6 +363,7 @@ async function main() {
     issue = fetchIssue(ymd)
   }
   if (!issue) throw new Error(`no published issue for ${ymd}`)
+  issue.built = await builtSince(issue)
 
   const promoText = (await promoBlock({ site: SITE, audience: 'developers' }).catch(() => null))?.markdown ?? ''
   let round: GameRoundEmail | null = null
@@ -459,6 +468,28 @@ async function main() {
   ])
   console.log(`[pfs-send] ${id}: ${sent} cohort message(s); ${cohorts.aiOnly.length} AI-only, ${cohorts.gameOnly.length} games-only, ${cohorts.both.length} combined recipients${alreadyMailedToday ? '; existing AI issue suppressed repeat sends for today' : ''}. One Myna message per address.`)
   if (failures.length) throw new Error(`${failures.length} cohort(s) failed: ${failures.join('; ')}`)
+}
+
+/**
+ * Merged public PRs between the previous issue and this one. A GitHub outage
+ * must never hold the email: on any failure the section is left out.
+ */
+export async function builtSince(issue: Issue, fetchImpl: typeof fetch = fetch): Promise<BuiltItem[]> {
+  if (process.env.AI_BUILT === '0') return []
+  const end = Date.parse(issue.published_at)
+  const fallback = new Date((Number.isNaN(end) ? Date.now() : end) - 24 * 3600_000).toISOString()
+  const prev = issue.previous_published_at && !Number.isNaN(Date.parse(issue.previous_published_at)) ? issue.previous_published_at : fallback
+  // Never reach back more than a week, even after a gap in issues.
+  const floor = new Date((Number.isNaN(end) ? Date.now() : end) - 7 * 24 * 3600_000).toISOString()
+  const since = Date.parse(prev) < Date.parse(floor) ? floor : prev
+  try {
+    const items = await fetchBuilt(since, fetchImpl)
+    console.log(`[pfs-send] built since ${since}: ${items.length} item(s)`)
+    return items
+  } catch (error) {
+    console.error(`[pfs-send] built section skipped: ${error instanceof Error ? error.message : String(error)}`)
+    return []
+  }
 }
 
 export type CohortSend = { name: string; enabled: boolean; send: () => Promise<boolean> }

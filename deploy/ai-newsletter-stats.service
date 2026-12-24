@@ -1,0 +1,12 @@
+# dev2 (apps.buffalo), user unit as anthony: reports what myna has sent so far to
+# the bl0ggers stats, because a throttled send runs for days. Emails nobody.
+[Unit]
+Description=AI News Daily: report sent emails to bl0ggers stats (sends nothing)
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/share/ai-newsletter-myna/app
+Environment=PATH=%h/.local/bin:%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/.local/share/mise/shims/bun src/profullstack-send.ts --sync-only
+TimeoutStartSec=20min

@@ -320,32 +320,58 @@ function sendCohort(options: { id: string; list: string; subject: string; body: 
   }
 }
 
+type MynaDelivery = { state: string; msgId?: string; variant?: string; at?: string }
+export type DeliveryReport = { message_id: string; variant: string; sent_at: string }
+
+/** Sent, tracked messages from `myna newsletter show --json`, whose deliveries are an object keyed by address. */
+export function sentDeliveries(deliveries: Record<string, MynaDelivery> | MynaDelivery[] | null | undefined): DeliveryReport[] {
+  return Object.values(deliveries ?? {})
+    .filter((d) => d.state === 'sent' && d.msgId && d.variant)
+    .map((d) => ({ message_id: d.msgId!, variant: d.variant!, sent_at: new Date(d.at ?? Date.now()).toISOString() }))
+}
+
+/** bl0ggers accepts at most 2,000 deliveries in one call. */
+export function chunk<T>(rows: T[], size = 2000): T[][] {
+  return Array.from({ length: Math.ceil(rows.length / size) }, (_, i) => rows.slice(i * size, (i + 1) * size))
+}
+
+/** The issue days to report: issues do not go out daily, and one send can take days to finish. */
+export function recentDays(ymd: string, count = 14): string[] {
+  return Array.from({ length: count }, (_, i) => {
+    const day = new Date(`${ymd}T12:00:00Z`)
+    day.setUTCDate(day.getUTCDate() - i)
+    return day.toISOString().slice(0, 10)
+  })
+}
+
+/** Reports what myna has sent to bl0ggers, which counts each message once however often it is reported. */
 async function syncExperiment(ymd: string): Promise<void> {
   const key = bl0ggersKey()
   if (!key) return
-  const id = `ai-daily-${ymd}`
-  const show = sh(['myna', 'newsletter', 'show', id, '--json'])
+  const show = sh(['myna', 'newsletter', 'show', `ai-daily-${ymd}`, '--json'])
   if (show.code !== 0) return
-  let newsletter: { deliveries?: Array<{ state: string; msgId?: string; variant?: string; at?: string }> }
-  try { newsletter = JSON.parse(show.out) } catch { return }
-  const deliveries = (newsletter.deliveries ?? []).filter((delivery) => delivery.state === 'sent' && delivery.msgId && delivery.variant)
-    .map((delivery) => ({ message_id: delivery.msgId!, variant: delivery.variant!, sent_at: delivery.at ?? new Date().toISOString() }))
+  const deliveries = sentDeliveries(JSON.parse(show.out).deliveries)
   if (!deliveries.length) return
   const base = (process.env.BL0GGERS_BASE ?? 'https://ai.bl0ggers.com').replace(/\/$/, '')
   const lookup = await fetch(`${base}/api/v1/email-experiments?external_id=${encodeURIComponent(`ai-daily:${ymd}`)}`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(20_000) })
   const found = await lookup.json().catch(() => ({})) as { data?: { id?: string } }
   if (!lookup.ok || !found.data?.id) return
-  const response = await fetch(`${base}/api/v1/email-experiments/${found.data.id}/deliveries`, {
-    method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ deliveries }), signal: AbortSignal.timeout(30_000),
-  })
-  if (!response.ok) console.error(`[pfs-send] delivery stats sync failed for ${ymd}: HTTP ${response.status}`)
+  for (const batch of chunk(deliveries)) {
+    const response = await fetch(`${base}/api/v1/email-experiments/${found.data.id}/deliveries`, {
+      method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ deliveries: batch }), signal: AbortSignal.timeout(60_000),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  }
+  console.log(`[pfs-send] ${ymd}: ${deliveries.length} deliveries reported`)
 }
 
-function yesterday(ymd: string): string {
-  const day = new Date(`${ymd}T12:00:00Z`)
-  day.setUTCDate(day.getUTCDate() - 1)
-  return day.toISOString().slice(0, 10)
+/** Stats never stop a send: a day that fails is logged and tried again on the next run. */
+async function syncRecent(ymd: string): Promise<void> {
+  for (const day of recentDays(ymd)) {
+    try { await syncExperiment(day) }
+    catch (error) { console.error(`[pfs-send] delivery stats sync failed for ${day}: ${error instanceof Error ? error.message : error}`) }
+  }
 }
 
 async function main() {
@@ -354,6 +380,7 @@ async function main() {
   const ymd = flag('--date') ?? pacificDate()
   const test = flag('--test')
   const dry = args.includes('--dry-run')
+  if (args.includes('--sync-only')) return syncRecent(ymd)
 
   // daily.ts holds the issue until 06:00 Pacific; give a slow morning up to 50 minutes.
   let issue = fetchIssue(ymd)
@@ -403,8 +430,7 @@ async function main() {
     }
   }
 
-  await syncExperiment(ymd)
-  await syncExperiment(yesterday(ymd))
+  await syncRecent(ymd)
 
   const key = resendKey()
   if (key) {

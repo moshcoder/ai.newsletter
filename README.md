@@ -11,7 +11,7 @@
 ```
 05:45 PT  systemd timer (vienna) -> bun src/daily.ts
             gather: rssamplifier AI topic river + nichedb (models, MCP servers, research, news)
-            write:  @profullstack/ai-providers, c0mpute first, OpenAI/Anthropic fallback
+            write:  @profullstack/ai-providers, c0mpute only (three tries, no paid provider)
                     (the model cites items by number; we insert the real links)
             game:   generate one original ten-question round, c0mpute first, publish to pit.world
 06:00 PT  POST ai.bl0ggers.com/api/v1/posts  channel=newsletter, broadcast  -> subscribers emailed

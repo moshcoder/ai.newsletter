@@ -3,7 +3,7 @@
  * manner of feature-spotting sites (what shipped, what was spotted, why it
  * matters), never a press-release rewrite.
  *
- * c0mpute first, OpenAI/Anthropic as the fallback (house rule), through
+ * c0mpute only (house rule since 2026-12-25: no paid provider), through
  * @profullstack/ai-providers. The model never writes a URL: it cites items by
  * number, [12], and we put the real link in. A citation outside the list is
  * dropped, so the issue can only link to things we actually gathered.
@@ -107,7 +107,7 @@ export async function writeIssue(items: Item[], day: string): Promise<Issue> {
   const { system, user } = promptFor(list, day)
   let lastErr = ''
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await llm({ system, user, maxTokens: 2500 }, { forcePaid: attempt === 3 && !!process.env.ANTHROPIC_API_KEY })
+    const res = await llm({ system, user, maxTokens: 2500 })
     const parsed = parseIssue(res.text)
     if (!parsed) {
       lastErr = `attempt ${attempt} (${res.provider}): no TITLE/sections`

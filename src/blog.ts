@@ -223,7 +223,7 @@ DEK: <one sentence summary under 200 characters>
 
   let lastErr = ''
   for (let attempt = 1; attempt <= 3; attempt++) {
-    const res = await llm({ system, user, maxTokens: 3500 }, { forcePaid: attempt === 3 && !!process.env.ANTHROPIC_API_KEY })
+    const res = await llm({ system, user, maxTokens: 3500 })
     // small models sometimes echo the template's <placeholder> lines: drop them, and never take one as the title
     const text = res.text
       .replace(/^```[a-z]*\n?|```$/gm, '')

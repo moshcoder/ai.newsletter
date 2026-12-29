@@ -1,17 +1,16 @@
 /**
- * Text generation for the writers. Normally the house router: c0mpute first,
- * paid fallback only when c0mpute errors. But a 4B peer model sometimes
+ * Text generation for the writers: c0mpute only. House rule since 2026-12-25:
+ * nothing that serves users calls OpenAI or Claude. A 4B peer model sometimes
  * answers fine and still writes junk (no title, three citations), which the
- * router cannot see. After our own quality check fails twice, the last try goes
- * straight to Anthropic (the only working paid key) so the 6am issue still ships.
+ * router cannot see, so the callers check the result and ask again. They never
+ * switch to a paid provider: when every try fails, the job fails and says so.
+ *
+ * (Until 2026-12-29 the last try went to Anthropic. That key was revoked, so the
+ * day two c0mpute drafts came up short the issue did not ship at all.)
  */
-import { generateText, getAi, type TextRequest } from '@profullstack/ai-providers'
+import { generateText, type TextRequest } from '@profullstack/ai-providers'
 
-export async function llm(req: TextRequest, opts: { forcePaid?: boolean } = {}): Promise<{ text: string; provider: string; model: string }> {
-  if (!opts.forcePaid) {
-    const r = await generateText(req)
-    return { text: r.text, provider: r.provider, model: r.model }
-  }
-  const r = await getAi().run((p: any) => p.generate(req), { only: ['anthropic'] })
-  return { text: (r.value as any).text, provider: r.provider, model: (r.value as any).model }
+export async function llm(req: TextRequest): Promise<{ text: string; provider: string; model: string }> {
+  const r = await generateText({ ...req, only: ['c0mpute'] })
+  return { text: r.text, provider: r.provider, model: r.model }
 }

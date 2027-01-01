@@ -25,6 +25,7 @@ group('featured projects', () => {
     expect(rejectReason('短い説明です。'.repeat(10), facts)).not.toBeNull()
     expect(rejectReason('Too short.', facts)).toBe('too short')
     expect(clean('"It works — fast."')).toBe('It works, fast.')
+    expect(clean('**From our workshop** Infernet is a **GPU** market.')).toBe('Infernet is a GPU market.')
   })
 
   test('falls back to the site description when the model fails the check', async () => {

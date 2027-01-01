@@ -103,6 +103,30 @@ export function fetchIssue(ymd: string): Issue | null {
   return line ? (JSON.parse(line) as Issue) : null
 }
 
+/** "Sponsor us ($9)": a one-time sponsorship through bl0ggers' CoinPay checkout (bl0ggers #112). */
+export const SPONSOR_URL = process.env.AI_SPONSOR_URL ?? 'https://bl0ggers.com/sponsor/ai?utm_source=newsletter&utm_medium=email&utm_campaign=sponsor'
+
+/** Named sponsors paid in the last 30 days (bl0ggers `sponsorships`), newest first. Never throws. */
+export function fetchSponsors(): string[] {
+  const sql = `select coalesce(json_agg(sponsor_name order by paid_at desc), '[]'::json) from (select sponsor_name, paid_at from sponsorships
+    where publication_id = '${PUBLICATION_ID}' and show_name and sponsor_name is not null and paid_at > now() - interval '30 days'
+    order by paid_at desc limit 5) s`
+  try {
+    const r = sh(['docker', 'exec', '-i', DB, 'psql', '-U', 'postgres', '-d', 'postgres', '-At', '-v', 'ON_ERROR_STOP=1'], sql)
+    if (r.code !== 0) return []
+    const names = JSON.parse(r.out.trim().split('\n')[0] || '[]')
+    return Array.isArray(names) ? names.filter((n): n is string => typeof n === 'string' && n.trim().length > 0) : []
+  } catch {
+    return []
+  }
+}
+
+export function sponsorMarkdown(sponsors: string[]): string {
+  const clean = sponsors.map((n) => n.replace(/[[\]()*_`<>#]/g, '').trim()).filter(Boolean)
+  const thanks = clean.length ? `Thanks to our sponsors: ${clean.join(', ')}.\n` : ''
+  return `${thanks}Enjoy AI News Daily? [Sponsor us ($9)](${SPONSOR_URL}), a one-time $9 to keep it coming.`
+}
+
 /** The email body (markdown; myna wraps it in the branded layout and adds the unsubscribe footer). */
 export function buildBody(issue: Issue, promoMarkdown: string): string {
   const url = `https://${SITE}/issues/${issue.slug}`
@@ -392,7 +416,10 @@ async function main() {
   if (!issue) throw new Error(`no published issue for ${ymd}`)
   issue.built = await builtSince(issue)
 
-  const promoText = (await promoBlock({ site: SITE, audience: 'developers' }).catch(() => null))?.markdown ?? ''
+  const promoText = [
+    sponsorMarkdown(fetchSponsors()),
+    (await promoBlock({ site: SITE, audience: 'developers', rotate: ymd, limit: 5 }).catch(() => null))?.markdown ?? '',
+  ].filter(Boolean).join('\n\n')
   let round: GameRoundEmail | null = null
   if (!test) {
     try { round = await fetchGameRound(ymd) }

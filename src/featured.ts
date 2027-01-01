@@ -96,6 +96,8 @@ export function rejectReason(text: string, facts: string): string | null {
 
 export function clean(text: string): string {
   return text
+    .replace(/[*_`#]+/g, '') // small models echo headings and bold; the section adds its own
+    .replace(/^\s*(from our workshop|note)\s*[:.\-]?\s*/i, '')
     .replace(/^["'\s]+|["'\s]+$/g, '')
     .replace(/\s*[\u2014\u2013]\s*/g, ', ')
     .replace(/\s+/g, ' ')

@@ -26,6 +26,8 @@ group('featured projects', () => {
     expect(rejectReason('Too short.', facts)).toBe('too short')
     expect(clean('"It works — fast."')).toBe('It works, fast.')
     expect(clean('**From our workshop** Infernet is a **GPU** market.')).toBe('Infernet is a GPU market.')
+    expect(clean('**Infernet Protocol** Infernet Protocol is a GPU market.', 'Infernet Protocol')).toBe('Infernet Protocol is a GPU market.')
+    expect(rejectReason(`${ok} Use code GEORGE10 to start.`, `${facts} GEORGE10`)).toBe('sales pitch or code')
   })
 
   test('falls back to the site description when the model fails the check', async () => {

@@ -83,10 +83,11 @@ async function facts(p: Project): Promise<string> {
 /** Why a model paragraph cannot be used, or null when it can. */
 export function rejectReason(text: string, facts: string): string | null {
   if (text.length < 80) return 'too short'
-  if (text.length > 650) return 'too long'
+  if (text.length > 520) return 'too long'
   if (/https?:\/\/|www\.|\]\(/i.test(text)) return 'has a link'
   if (!isEnglish(text)) return 'not English'
   if (HYPE.test(text)) return 'hype word'
+  if (/\b(use|with|promo|discount|coupon) code\b|\bcoupon\b|\bsign up (now|today)\b/i.test(text)) return 'sales pitch or code'
   if (/^(sure|here is|here's|certainly)\b/i.test(text)) return 'chat preamble'
   const have = new Set(facts.match(/\d+(?:[.,]\d+)?/g) ?? [])
   const invented = (text.match(/\d+(?:[.,]\d+)?/g) ?? []).filter((n) => !have.has(n))
@@ -94,14 +95,19 @@ export function rejectReason(text: string, facts: string): string | null {
   return null
 }
 
-export function clean(text: string): string {
-  return text
+const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+export function clean(text: string, name?: string): string {
+  let out = text
     .replace(/[*_`#]+/g, '') // small models echo headings and bold; the section adds its own
     .replace(/^\s*(from our workshop|note)\s*[:.\-]?\s*/i, '')
     .replace(/^["'\s]+|["'\s]+$/g, '')
     .replace(/\s*[\u2014\u2013]\s*/g, ', ')
     .replace(/\s+/g, ' ')
     .trim()
+  // "**Name** Name is ..." loses its bold above and reads "Name Name is ...".
+  if (name) out = out.replace(new RegExp(`^${reEsc(name)}\\s*[:.,-]?\\s+(?=${reEsc(name)}\\b)`, 'i'), '')
+  return out
 }
 
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
@@ -120,14 +126,14 @@ export async function describe(p: Project, opts: { write?: typeof llm; tries?: n
     'You write the "From our workshop" notes in AI News Daily, a newsletter for builders.',
     'Write two or three plain sentences about one product: what it does and who it is for.',
     'Use only the facts you are given. Never add a number, price, feature, customer or claim that is not in the facts.',
-    'No links, no hype words, no exclamation marks, no first sentence like "Here is".',
+    'No links, no hype words, no exclamation marks, no discount codes or calls to action, no first sentence like "Here is". Under 60 words.',
     ENGLISH_RULE,
   ].join(' ')
   const user = `Product: ${p.name}\nFacts from its own website:\n${f}\n\nWrite the note now, two or three sentences, nothing else.`
   for (let i = 1; i <= (opts.tries ?? 2); i++) {
     try {
       const r = await withTimeout(write({ system, user, maxTokens: 220 }), opts.timeoutMs ?? 120_000)
-      const text = clean(r.text)
+      const text = clean(r.text, p.name)
       const why = rejectReason(text, f)
       if (!why) return { ...p, paragraph: text, by: 'model', model: `${r.provider}/${r.model}` }
       console.error(`[featured] ${p.id} try ${i}: ${why}`)

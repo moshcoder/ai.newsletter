@@ -15,6 +15,7 @@ import { gather } from './sources.ts'
 import { writeIssue } from './write.ts'
 import { ensureArt, imageUrl } from './art.ts'
 import { draftDailyRound, publishDailyRound } from './games-daily.ts'
+import { featuredSection, insertFeatured } from './featured.ts'
 
 loadEnv()
 
@@ -67,6 +68,14 @@ async function main() {
   const issue = await writeIssue(items, day.long)
   console.log(`[daily] written by ${issue.provider}/${issue.model}, ${issue.cited} sources, ${issue.markdown.length} chars`)
 
+  // 1-3 of our own projects, picked by code, worded on c0mpute from their own pages, checked.
+  const featured = await featuredSection(day.ymd).catch((e) => {
+    console.error(`[daily] featured projects skipped: ${e?.message ?? e}`)
+    return { markdown: '', items: [] }
+  })
+  for (const f of featured.items) console.log(`[daily] featured ${f.id} (${f.by}${f.model ? ` ${f.model}` : ''})`)
+  const issueBody = insertFeatured(issue.markdown, featured.markdown)
+
   if (!dry && !draft && !backDay) {
     try {
       const round = await draftDailyRound(day.ymd)
@@ -79,7 +88,7 @@ async function main() {
 
   const markdown = `*${day.long}* · What shipped in AI in the last 24 hours.
 
-${issue.markdown}
+${issueBody}
 
 ---
 
